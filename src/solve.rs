@@ -373,6 +373,7 @@ impl Solver {
 mod tests {
     use super::*;
     use rstest::rstest;
+    use std::str::FromStr;
 
     fn create_test_table() -> Table {
         let mut rows = vec![
