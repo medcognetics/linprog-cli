@@ -11,10 +11,16 @@ use std::collections::HashSet;
 
 #[derive(Debug, Snafu)]
 pub enum SolveError {
+    #[snafu(display("No rows in table"))]
+    EmptyTable,
     #[snafu(display("Total {} is less than the number of input rows {}", total, num_rows))]
     InvalidTotal { total: usize, num_rows: usize },
-    #[snafu(display("Infeasible problem"))]
-    Infeasible,
+    #[snafu(display("Infeasible problem:\nBucket sizes: {:?}\nFractional constraints: {:?}\nAbsolute constraints: {:?}", bucket_sizes, fractional_constraints, absolute_constraints))]
+    Infeasible {
+        bucket_sizes: HashMap<Bucket, usize>,
+        fractional_constraints: Vec<FractionalConstraint>,
+        absolute_constraints: Vec<AbsoluteConstraint>,
+    },
 }
 
 pub struct Selection<'a> {
@@ -131,7 +137,12 @@ impl Solver {
             .iter()
             .map(|row| {
                 let bucket = row.to_bucket(&constrained_columns);
-                let variable = variables.get(&bucket).unwrap();
+                let variable = variables.get(&bucket).unwrap_or_else(|| {
+                    panic!(
+                        "No variable found for bucket {:?} of variables {:?}",
+                        bucket, variables
+                    )
+                });
                 (row, variable)
             })
             .collect::<HashMap<_, _>>()
@@ -272,7 +283,9 @@ impl Solver {
 
     pub fn solve<'a>(&self, table: &'a Table) -> Result<Selection<'a>, SolveError> {
         // Check the total constraint
-        if self.total > table.len() {
+        if table.len() == 0 {
+            return Err(SolveError::EmptyTable);
+        } else if self.total > table.len() {
             return Err(SolveError::InvalidTotal {
                 total: self.total,
                 num_rows: table.len(),
@@ -304,14 +317,10 @@ impl Solver {
         let total_constraint = self.total_constraint(&variables, &bucket_sizes);
 
         // Create expressions for each constraint
-        // The program is a system of linear equations, with integer coefficients (bucket sizes)
-        // and floating point variables on [0, 1] giving the fraction of that bucket to draw from.
-        // The right hand size of the expression is the integer constraint target.
         let lower_bounds = self.lower_bounds(&variables, &bucket_sizes, &all_constraints);
         let upper_bounds = self.upper_bounds(&variables, &bucket_sizes, &all_constraints);
 
-        // Create the optimization target - minimize the use of variables with null values.
-        // Null variables will have a positive cost, and non-null variables will have a cost of 0.
+        // Create the optimization target
         let objective = self.objective(&variables);
 
         // Define the problem
@@ -323,7 +332,22 @@ impl Solver {
             .with_all(upper_bounds);
 
         // Run the solver
-        let solution = problem.solve().unwrap();
+        let solution = problem.solve().map_err(|_| {
+            // Collect bucket sizes for error reporting
+            let bucket_sizes_map = variables
+                .keys()
+                .map(|bucket| {
+                    let size = bucket_sizes.get(bucket).unwrap();
+                    (bucket.clone(), *size)
+                })
+                .collect();
+
+            SolveError::Infeasible {
+                bucket_sizes: bucket_sizes_map,
+                fractional_constraints: self.fractional_constraints.clone(),
+                absolute_constraints: self.absolute_constraints.clone(),
+            }
+        })?;
 
         // Extract the values from the solution
         let sample_sizes = self.get_sample_sizes(&solution, &variables, &bucket_sizes);
@@ -342,5 +366,159 @@ impl Solver {
                 .collect(),
         };
         Ok(selection)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rstest::rstest;
+
+    fn create_test_table() -> Table {
+        let mut rows = vec![
+            Row::new(
+                "1".to_string(),
+                vec![
+                    ("category".to_string(), Some("A".to_string())),
+                    ("value".to_string(), Some("1".to_string())),
+                ]
+                .into_iter()
+                .collect(),
+            ),
+            Row::new(
+                "2".to_string(),
+                vec![
+                    ("category".to_string(), Some("A".to_string())),
+                    ("value".to_string(), Some("2".to_string())),
+                ]
+                .into_iter()
+                .collect(),
+            ),
+            Row::new(
+                "3".to_string(),
+                vec![
+                    ("category".to_string(), Some("B".to_string())),
+                    ("value".to_string(), Some("3".to_string())),
+                ]
+                .into_iter()
+                .collect(),
+            ),
+        ];
+        Table::new(&mut rows)
+    }
+
+    #[test]
+    fn test_basic_solve() {
+        let table = create_test_table();
+        let solver = Solver::new(2, vec![], vec![]);
+        let result = solver.solve(&table).unwrap();
+
+        assert_eq!(result.len(), 2);
+    }
+
+    #[test]
+    fn test_invalid_total() {
+        let table = create_test_table();
+        let solver = Solver::new(4, vec![], vec![]);
+        match solver.solve(&table) {
+            Err(SolveError::InvalidTotal { total, num_rows }) => {
+                assert_eq!(total, 4);
+                assert_eq!(num_rows, 3);
+            }
+            _ => panic!("Expected InvalidTotal error"),
+        }
+    }
+
+    #[rstest]
+    #[case(1, "category", "A", 1)]
+    #[case(2, "category", "A", 2)]
+    fn test_absolute_constraint(
+        #[case] total: usize,
+        #[case] column: &str,
+        #[case] value: &str,
+        #[case] target: usize,
+    ) {
+        let table = create_test_table();
+        let constraint =
+            AbsoluteConstraint::from_str(&format!("{}:{} = {}", column, value, target)).unwrap();
+        let solver = Solver::new(total, vec![], vec![constraint]);
+        let result = solver.solve(&table).unwrap();
+
+        let matching_rows = result
+            .rows()
+            .iter()
+            .filter(|row| row.get(column).unwrap() == value)
+            .count();
+        assert_eq!(matching_rows, target);
+    }
+
+    #[test]
+    fn test_fractional_constraint() {
+        let table = create_test_table();
+        let constraint = FractionalConstraint::from_str("category:A = 0.5").unwrap();
+        let solver = Solver::new(2, vec![constraint], vec![]);
+        let result = solver.solve(&table).unwrap();
+
+        let a_count = result
+            .rows()
+            .iter()
+            .filter(|row| row.get("category").unwrap() == "A")
+            .count();
+        assert_eq!(a_count, 1); // 50% of 2 is 1
+    }
+
+    #[test]
+    fn test_empty_table() {
+        let mut rows = Vec::new();
+        let table = Table::new(&mut rows);
+        let solver = Solver::new(0, vec![], vec![]);
+        match solver.solve(&table) {
+            Err(SolveError::EmptyTable) => (),
+            _ => panic!("Expected EmptyTable error"),
+        }
+    }
+
+    #[test]
+    fn test_constrained_columns() {
+        let fractional = FractionalConstraint::from_str("col1:val1 >= 0.5").unwrap();
+        let absolute = AbsoluteConstraint::from_str("col2:val2 >= 1").unwrap();
+        let solver = Solver::new(1, vec![fractional], vec![absolute]);
+
+        let columns = solver.constrained_columns();
+        assert!(columns.contains(&"col1".to_string()));
+        assert!(columns.contains(&"col2".to_string()));
+        assert_eq!(columns.len(), 2);
+    }
+
+    #[test]
+    fn test_infeasible_problem() {
+        let table = create_test_table();
+
+        // Create impossible constraints:
+        // - 100% must be category A (2 rows)
+        // - Total of 3 rows required
+        let fractional = FractionalConstraint::from_str("category:A = 1.0").unwrap();
+        let solver = Solver::new(3, vec![fractional], vec![]);
+
+        match solver.solve(&table) {
+            Err(SolveError::Infeasible {
+                bucket_sizes,
+                fractional_constraints,
+                absolute_constraints,
+            }) => {
+                // Verify bucket sizes are reported
+                assert!(bucket_sizes.len() > 0);
+
+                // Verify constraints are reported
+                assert_eq!(fractional_constraints.len(), 1);
+                assert_eq!(absolute_constraints.len(), 0);
+
+                // Verify the fractional constraint matches what we set
+                let constraint = &fractional_constraints[0];
+                assert_eq!(constraint.lower_bound(), Some(1.0));
+                assert_eq!(constraint.upper_bound(), Some(1.0));
+            }
+            _ => panic!("Expected Infeasible error"),
+        }
     }
 }

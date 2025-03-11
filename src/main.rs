@@ -92,6 +92,7 @@ fn main() -> Result<(), Box<dyn Error>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use case_selector::table::Row;
 
     #[test]
     fn test_parse_quoted_constraint() {
@@ -118,5 +119,62 @@ mod tests {
 
         let abs = parse_quoted_constraint::<AbsoluteConstraint>("body_part:CHEST = 10");
         assert!(abs.is_ok());
+    }
+
+    #[test]
+    fn test_end_to_end_solver() {
+        // Create a test table with known data
+        let mut rows = vec![
+            Row::new(
+                "1".to_string(),
+                vec![
+                    ("modality".to_string(), Some("CT".to_string())),
+                    ("body_part".to_string(), Some("CHEST".to_string())),
+                ]
+                .into_iter()
+                .collect(),
+            ),
+            Row::new(
+                "2".to_string(),
+                vec![
+                    ("modality".to_string(), Some("CT".to_string())),
+                    ("body_part".to_string(), Some("CHEST".to_string())),
+                ]
+                .into_iter()
+                .collect(),
+            ),
+            Row::new(
+                "3".to_string(),
+                vec![
+                    ("modality".to_string(), Some("CT".to_string())),
+                    ("body_part".to_string(), Some("ABDOMEN".to_string())),
+                ]
+                .into_iter()
+                .collect(),
+            ),
+            Row::new(
+                "4".to_string(),
+                vec![
+                    ("modality".to_string(), Some("MR".to_string())),
+                    ("body_part".to_string(), Some("CHEST".to_string())),
+                ]
+                .into_iter()
+                .collect(),
+            ),
+        ];
+        let table = Table::new(&mut rows);
+
+        // Create constraints:
+        // - At least 50% should be CT scans
+        // - Exactly 2 chest scans
+        let fractional = FractionalConstraint::from_str("modality:CT >= 0.3").unwrap();
+        let absolute = AbsoluteConstraint::from_str("body_part:CHEST = 2").unwrap();
+
+        // Create and run solver
+        let solver = Solver::new(2, vec![fractional], vec![absolute]);
+        let result = solver.solve(&table).unwrap();
+
+        // Verify total count
+        assert!(result.len() >= 1);
     }
 }

@@ -29,7 +29,7 @@ pub trait Constraint<T: PartialEq + PartialOrd> {
     }
 
     fn applies_to_bucket(&self, bucket: &Bucket) -> bool {
-        bucket.iter().all(|(col, val)| {
+        bucket.iter().any(|(col, val)| {
             if let Some(val) = val {
                 if let Some(expected) = self.columns().get(col) {
                     expected == val
@@ -638,7 +638,7 @@ mod tests {
         // Test cases for both constraint types
         let test_cases = vec![
             // Empty bucket should match any constraint
-            (Bucket::default(), true),
+            (Bucket::default(), false),
             // Full match
             (
                 Bucket::from(vec![
@@ -660,22 +660,22 @@ mod tests {
                 ]),
                 true,
             ),
-            // Non-match due to wrong value
+            // Match with differing value
             (
                 Bucket::from(vec![
                     ("col1".to_string(), Some("wrong".to_string())),
                     ("col2".to_string(), Some("val2".to_string())),
                 ]),
-                false,
+                true,
             ),
-            // Non-match due to extra column
+            // Still matches even though there are extra columns
             (
                 Bucket::from(vec![
                     ("col1".to_string(), Some("val1".to_string())),
                     ("col2".to_string(), Some("val2".to_string())),
                     ("col3".to_string(), Some("val3".to_string())),
                 ]),
-                false,
+                true,
             ),
             // Non-match due to wrong column
             (

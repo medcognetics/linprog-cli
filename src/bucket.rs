@@ -10,6 +10,10 @@ pub struct Bucket {
 
 impl Bucket {
     pub fn new(columns: Vec<String>, values: Vec<Option<String>>) -> Self {
+        let mut indices: Vec<usize> = (0..columns.len()).collect();
+        indices.sort_by_key(|&i| &columns[i]);
+        let columns = indices.iter().map(|&i| columns[i].clone()).collect();
+        let values = indices.iter().map(|&i| values[i].clone()).collect();
         Self { columns, values }
     }
 
@@ -153,6 +157,32 @@ mod tests {
         assert_eq!(
             bucket.values(),
             &vec![Some("1".to_string()), Some("2".to_string())]
+        );
+    }
+
+    #[test]
+    fn test_columns_are_sorted() {
+        let input = vec![
+            ("b".to_string(), "2".to_string()),
+            ("a".to_string(), "1".to_string()),
+            ("c".to_string(), "3".to_string()),
+        ];
+        let bucket = Bucket::from(input);
+
+        let columns = bucket.columns();
+        assert_eq!(
+            columns,
+            &vec!["a".to_string(), "b".to_string(), "c".to_string()]
+        );
+
+        // Verify values match the sorted column order
+        assert_eq!(
+            bucket.values(),
+            &vec![
+                Some("1".to_string()),
+                Some("2".to_string()),
+                Some("3".to_string())
+            ]
         );
     }
 }
