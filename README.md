@@ -1,3 +1,3 @@
-# Rust Template
+# Case Selector
 
-Template repository for Rust projects.
+A tool for applying linear programming to select test cases from a Parquet file subject to constraints.
