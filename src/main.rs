@@ -2,12 +2,12 @@ use std::error::Error;
 use std::path::PathBuf;
 use std::str::FromStr;
 
-use clap::{Parser, ValueHint};
-use good_lp::{constraint, default_solver, variables, Solution, SolverModel};
-use std::collections::HashSet;
-use case_selector::constraint::{FractionalConstraint, AbsoluteConstraint, Constraint};
-use case_selector::table::Table;
+use case_selector::constraint::{AbsoluteConstraint, Constraint, FractionalConstraint};
 use case_selector::solve::Solver;
+use case_selector::table::Table;
+use clap::Parser;
+use good_lp::SolverModel;
+use std::collections::HashSet;
 
 #[derive(Parser, Debug)]
 #[command(author = "Scott Chase Waggener", version = env!("CARGO_PKG_VERSION"), about = "Select test cases from a Parquet file", long_about = None)]
@@ -49,7 +49,7 @@ struct Args {
     #[arg(
         short = 'o',
         long = "output",
-        help = "Output txt filepath to write the indices of the selected rows to",
+        help = "Output txt filepath to write the indices of the selected rows to"
     )]
     output: Option<PathBuf>,
 }
@@ -70,15 +70,22 @@ fn main() -> Result<(), Box<dyn Error>> {
         columns.extend(constraint.columns().keys());
     }
     let table = Table::try_from_parquet(
-        args.source, 
-        columns.iter().map(|s| s.as_str()).collect::<Vec<_>>().as_slice(),
-        &args.index_column
+        args.source,
+        columns
+            .iter()
+            .map(|s| s.as_str())
+            .collect::<Vec<_>>()
+            .as_slice(),
+        &args.index_column,
     )?;
 
-    let solver = Solver::new(args.total, args.fractional_constraints, args.absolute_constraints);
+    let solver = Solver::new(
+        args.total,
+        args.fractional_constraints,
+        args.absolute_constraints,
+    );
     let selected = solver.solve(&table)?;
     println!("{}", selected.to_string());
-
 
     Ok(())
 }
@@ -109,7 +116,7 @@ mod tests {
         // These would be quoted on the command line
         let frac = parse_quoted_constraint::<FractionalConstraint>("modality:CT >= 0.3 <= 0.5");
         assert!(frac.is_ok());
-        
+
         let abs = parse_quoted_constraint::<AbsoluteConstraint>("body_part:CHEST = 10");
         assert!(abs.is_ok());
     }

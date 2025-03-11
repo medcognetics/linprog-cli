@@ -1,4 +1,4 @@
-pub mod constraint;
-pub mod table;
-pub mod solve;
 pub mod bucket;
+pub mod constraint;
+pub mod solve;
+pub mod table;

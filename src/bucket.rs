@@ -1,4 +1,3 @@
-use std::fmt::{Display, Formatter};
 use crate::table::Row;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -15,8 +14,14 @@ impl Bucket {
     }
 
     pub fn from_row(row: &Row, columns: &[&String]) -> Self {
-        let columns = columns.iter().map(|col| col.to_string()).collect::<Vec<_>>();
-        let values = columns.iter().map(|col| row.get(col).map(|s| s.to_string())).collect::<Vec<_>>();
+        let columns = columns
+            .iter()
+            .map(|col| col.to_string())
+            .collect::<Vec<_>>();
+        let values = columns
+            .iter()
+            .map(|col| row.get(col).map(|s| s.to_string()))
+            .collect::<Vec<_>>();
         Self::new(columns, values)
     }
 
@@ -43,7 +48,10 @@ impl Bucket {
 
 impl Default for Bucket {
     fn default() -> Self {
-        Self { columns: vec![], values: vec![] }
+        Self {
+            columns: vec![],
+            values: vec![],
+        }
     }
 }
 
@@ -85,7 +93,7 @@ mod tests {
         let columns = vec!["a".to_string(), "b".to_string()];
         let values = vec![Some("1".to_string()), Some("2".to_string())];
         let bucket = Bucket::new(columns.clone(), values.clone());
-        
+
         assert_eq!(bucket.columns(), &columns);
         assert_eq!(bucket.values(), &values);
     }
@@ -114,7 +122,7 @@ mod tests {
         let columns = vec!["a".to_string(), "b".to_string()];
         let values = vec![Some("1".to_string()), Some("2".to_string())];
         let bucket = Bucket::new(columns.clone(), values.clone());
-        
+
         let collected: Vec<_> = bucket.iter().collect();
         assert_eq!(collected.len(), 2);
         assert_eq!(collected[0], (&columns[0], &values[0]));
@@ -128,7 +136,7 @@ mod tests {
             ("b".to_string(), None),
         ];
         let bucket = Bucket::from(input);
-        
+
         assert_eq!(bucket.columns(), &vec!["a".to_string(), "b".to_string()]);
         assert_eq!(bucket.values(), &vec![Some("1".to_string()), None]);
     }
@@ -140,8 +148,11 @@ mod tests {
             ("b".to_string(), "2".to_string()),
         ];
         let bucket = Bucket::from(input);
-        
+
         assert_eq!(bucket.columns(), &vec!["a".to_string(), "b".to_string()]);
-        assert_eq!(bucket.values(), &vec![Some("1".to_string()), Some("2".to_string())]);
+        assert_eq!(
+            bucket.values(),
+            &vec![Some("1".to_string()), Some("2".to_string())]
+        );
     }
 }

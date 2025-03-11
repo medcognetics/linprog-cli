@@ -1,18 +1,18 @@
-use good_lp::{constraint, default_solver, variables, Solution, SolverModel, Constraint as GLPConstraint, ResolutionError, Variable, Expression, ProblemVariables};
-use std::collections::HashMap;
-use crate::table::{Table, Row};
-use crate::constraint::{Constraint, FractionalConstraint, AbsoluteConstraint};
 use crate::bucket::Bucket;
-use snafu::{Snafu, ResultExt};
+use crate::constraint::{AbsoluteConstraint, Constraint, FractionalConstraint};
+use crate::table::{Row, Table};
+use good_lp::{
+    default_solver, variables, Constraint as GLPConstraint, Expression, ProblemVariables, Solution,
+    SolverModel, Variable,
+};
+use snafu::Snafu;
+use std::collections::HashMap;
 use std::collections::HashSet;
 
 #[derive(Debug, Snafu)]
 pub enum SolveError {
     #[snafu(display("Total {} is less than the number of input rows {}", total, num_rows))]
-    InvalidTotal {
-        total: usize,
-        num_rows: usize,
-    },
+    InvalidTotal { total: usize, num_rows: usize },
     #[snafu(display("Infeasible problem"))]
     Infeasible,
 }
@@ -24,11 +24,15 @@ pub struct Selection<'a> {
 }
 
 impl<'a> Selection<'a> {
-    pub fn new(variables: HashMap<Bucket, Variable>, rows: Vec<&'a Row>, sample_sizes: HashMap<Bucket, usize>) -> Self {
-        Self { 
+    pub fn new(
+        variables: HashMap<Bucket, Variable>,
+        rows: Vec<&'a Row>,
+        sample_sizes: HashMap<Bucket, usize>,
+    ) -> Self {
+        Self {
             variables,
             rows,
-            sample_sizes 
+            sample_sizes,
         }
     }
 
@@ -61,8 +65,11 @@ pub struct Solver {
 }
 
 impl Solver {
-
-    pub fn new(total: usize, fractional_constraints: Vec<FractionalConstraint>, absolute_constraints: Vec<AbsoluteConstraint>) -> Self {
+    pub fn new(
+        total: usize,
+        fractional_constraints: Vec<FractionalConstraint>,
+        absolute_constraints: Vec<AbsoluteConstraint>,
+    ) -> Self {
         Self {
             total,
             fractional_constraints,
@@ -72,20 +79,28 @@ impl Solver {
 
     /// Gets the set of column names that are affected by the constraints.
     pub fn constrained_columns(&self) -> HashSet<&String> {
-        self.fractional_constraints.iter()
+        self.fractional_constraints
+            .iter()
             .map(|c| c.columns().keys())
-            .chain(self.absolute_constraints.iter()
-                .map(|c| c.columns().keys()))
+            .chain(self.absolute_constraints.iter().map(|c| c.columns().keys()))
             .flat_map(|c| c)
             .collect()
     }
 
-    fn create_variables(&self, container: &mut ProblemVariables, table: &Table) -> HashMap<Bucket, Variable> {
+    fn create_variables(
+        &self,
+        container: &mut ProblemVariables,
+        table: &Table,
+    ) -> HashMap<Bucket, Variable> {
         let constrained_columns = self.constrained_columns().into_iter().collect::<Vec<_>>();
         table.create_variables(container, &constrained_columns)
     }
 
-    fn bucket_sizes<'a>(&self, table: &Table, buckets: &[&'a Bucket]) -> HashMap<&'a Bucket, usize> {
+    fn bucket_sizes<'a>(
+        &self,
+        table: &Table,
+        buckets: &[&'a Bucket],
+    ) -> HashMap<&'a Bucket, usize> {
         let mut bucket_sizes = HashMap::new();
         for bucket in buckets {
             let bucket_size = table.bucket_size(bucket);
@@ -94,9 +109,14 @@ impl Solver {
         bucket_sizes
     }
 
-    fn assign_rows<'a, 'b>(&self, table: &'a Table, variables: &'b HashMap<Bucket, Variable>) -> HashMap<&'a Row, &'b Variable> {
+    fn assign_rows<'a, 'b>(
+        &self,
+        table: &'a Table,
+        variables: &'b HashMap<Bucket, Variable>,
+    ) -> HashMap<&'a Row, &'b Variable> {
         let constrained_columns = self.constrained_columns().into_iter().collect::<Vec<_>>();
-        table.iter()
+        table
+            .iter()
             .map(|row| {
                 let bucket = row.to_bucket(&constrained_columns);
                 let variable = variables.get(&bucket).unwrap();
@@ -105,15 +125,25 @@ impl Solver {
             .collect::<HashMap<_, _>>()
     }
 
-    fn invert_assignments<'a, 'b>(&self, assignments: &HashMap<&'a Row, &'b Variable>) -> HashMap<&'b Variable, Vec<&'a Row>> {
+    fn invert_assignments<'a, 'b>(
+        &self,
+        assignments: &HashMap<&'a Row, &'b Variable>,
+    ) -> HashMap<&'b Variable, Vec<&'a Row>> {
         let mut inverse_assignments = HashMap::new();
         for (row, variable) in assignments {
-            inverse_assignments.entry(*variable).or_insert_with(Vec::new).push(*row);
+            inverse_assignments
+                .entry(*variable)
+                .or_insert_with(Vec::new)
+                .push(*row);
         }
         inverse_assignments
     }
 
-    fn total_constraint(&self, variables: &HashMap<Bucket, Variable>, bucket_sizes: &HashMap<&Bucket, usize>) -> GLPConstraint {
+    fn total_constraint(
+        &self,
+        variables: &HashMap<Bucket, Variable>,
+        bucket_sizes: &HashMap<&Bucket, usize>,
+    ) -> GLPConstraint {
         variables
             .iter()
             .map(|(k, v)| {
@@ -124,7 +154,12 @@ impl Solver {
             .eq(self.total as f64)
     }
 
-    fn lower_bounds(&self, variables: &HashMap<Bucket, Variable>, bucket_sizes: &HashMap<&Bucket, usize>, constraints: &Vec<AbsoluteConstraint>) -> Vec<GLPConstraint> {
+    fn lower_bounds(
+        &self,
+        variables: &HashMap<Bucket, Variable>,
+        bucket_sizes: &HashMap<&Bucket, usize>,
+        constraints: &Vec<AbsoluteConstraint>,
+    ) -> Vec<GLPConstraint> {
         constraints
             .iter()
             .map(|constraint| {
@@ -141,14 +176,19 @@ impl Solver {
                     .sum::<Expression>();
                 match constraint.lower_bound() {
                     Some(lower) => Some(expr.geq(lower as f64)),
-                    None => None
+                    None => None,
                 }
             })
             .filter_map(|c| c)
             .collect::<Vec<_>>()
     }
 
-    fn upper_bounds(&self, variables: &HashMap<Bucket, Variable>, bucket_sizes: &HashMap<&Bucket, usize>, constraints: &Vec<AbsoluteConstraint>) -> Vec<GLPConstraint> {
+    fn upper_bounds(
+        &self,
+        variables: &HashMap<Bucket, Variable>,
+        bucket_sizes: &HashMap<&Bucket, usize>,
+        constraints: &Vec<AbsoluteConstraint>,
+    ) -> Vec<GLPConstraint> {
         constraints
             .iter()
             .map(|constraint| {
@@ -165,7 +205,7 @@ impl Solver {
                     .sum::<Expression>();
                 match constraint.upper_bound() {
                     Some(upper) => Some(expr.leq(upper as f64)),
-                    None => None
+                    None => None,
                 }
             })
             .filter_map(|c| c)
@@ -185,7 +225,12 @@ impl Solver {
             .sum::<Expression>()
     }
 
-    fn get_sample_sizes<'a>(&self, solution: &dyn Solution, variables: &'a HashMap<Bucket, Variable>, bucket_sizes: &HashMap<&'a Bucket, usize>) -> HashMap<&'a Bucket, usize> {
+    fn get_sample_sizes<'a>(
+        &self,
+        solution: &dyn Solution,
+        variables: &'a HashMap<Bucket, Variable>,
+        bucket_sizes: &HashMap<&'a Bucket, usize>,
+    ) -> HashMap<&'a Bucket, usize> {
         variables
             .iter()
             .map(|(k, v)| {
@@ -197,8 +242,8 @@ impl Solver {
     }
 
     fn select_rows_from_solution<'a>(
-        &self, 
-        variables: &HashMap<Bucket, Variable>, 
+        &self,
+        variables: &HashMap<Bucket, Variable>,
         sample_sizes: &HashMap<&Bucket, usize>,
         inverse_assignments: &HashMap<&Variable, Vec<&'a Row>>,
     ) -> Vec<&'a Row> {
@@ -233,8 +278,15 @@ impl Solver {
         let bucket_sizes = self.bucket_sizes(table, &buckets);
 
         // Convert fractional constraints to absolute constraints
-        let converted_constraints = self.fractional_constraints.iter().map(|c| c.to_absolute(self.total)).collect::<Vec<_>>();
-        let all_constraints = converted_constraints.into_iter().chain(self.absolute_constraints.iter().map(|c| c.clone())).collect::<Vec<_>>();
+        let converted_constraints = self
+            .fractional_constraints
+            .iter()
+            .map(|c| c.to_absolute(self.total))
+            .collect::<Vec<_>>();
+        let all_constraints = converted_constraints
+            .into_iter()
+            .chain(self.absolute_constraints.iter().map(|c| c.clone()))
+            .collect::<Vec<_>>();
 
         // Create expression for the total constraint
         let total_constraint = self.total_constraint(&variables, &bucket_sizes);
@@ -265,15 +317,18 @@ impl Solver {
         let sample_sizes = self.get_sample_sizes(&solution, &variables, &bucket_sizes);
 
         // Select the rows using the sample sizes for each bucket
-        let selected_rows = self.select_rows_from_solution(&variables, &sample_sizes, &inverse_assignments);
+        let selected_rows =
+            self.select_rows_from_solution(&variables, &sample_sizes, &inverse_assignments);
 
         // Finalize the selection
         let selection = Selection {
             variables: variables.clone(),
             rows: selected_rows,
-            sample_sizes: sample_sizes.into_iter().map(|(k, v)| (k.clone(), v)).collect(),
+            sample_sizes: sample_sizes
+                .into_iter()
+                .map(|(k, v)| (k.clone(), v))
+                .collect(),
         };
         Ok(selection)
     }
-
 }

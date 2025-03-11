@@ -219,12 +219,20 @@ impl FractionalConstraint {
     pub fn to_absolute(&self, total: usize) -> AbsoluteConstraint {
         let lower_bound = self.lower_bound.map(|x| {
             let val = (x * total as f64).round() as i64;
-            if val < 0 { 0 } else { val as usize }
+            if val < 0 {
+                0
+            } else {
+                val as usize
+            }
         });
-        
+
         let upper_bound = self.upper_bound.map(|x| {
             let val = (x * total as f64).round() as i64;
-            if val < 0 { 0 } else { val as usize }
+            if val < 0 {
+                0
+            } else {
+                val as usize
+            }
         });
 
         AbsoluteConstraint {
@@ -583,7 +591,7 @@ mod tests {
             lower_bound: lower,
             upper_bound: upper,
         };
-        
+
         let abs = frac.to_absolute(total);
         assert_eq!(abs.columns, columns);
         assert_eq!(abs.lower_bound, expected_lower);
@@ -598,7 +606,7 @@ mod tests {
             lower_bound: Some(0.5),
             upper_bound: Some(0.5),
         };
-        
+
         let abs = frac.to_absolute(100);
         assert_eq!(abs.lower_bound, Some(50));
         assert_eq!(abs.upper_bound, Some(50));
@@ -631,41 +639,49 @@ mod tests {
         let test_cases = vec![
             // Empty bucket should match any constraint
             (Bucket::default(), true),
-            
             // Full match
-            (Bucket::from(vec![
-                ("col1".to_string(), Some("val1".to_string())),
-                ("col2".to_string(), Some("val2".to_string())),
-            ]), true),
-            
+            (
+                Bucket::from(vec![
+                    ("col1".to_string(), Some("val1".to_string())),
+                    ("col2".to_string(), Some("val2".to_string())),
+                ]),
+                true,
+            ),
             // Partial match with correct values
-            (Bucket::from(vec![
-                ("col1".to_string(), Some("val1".to_string())),
-            ]), true),
-            
+            (
+                Bucket::from(vec![("col1".to_string(), Some("val1".to_string()))]),
+                true,
+            ),
             // Partial match with null value
-            (Bucket::from(vec![
-                ("col1".to_string(), Some("val1".to_string())),
-                ("col2".to_string(), None),
-            ]), true),
-            
+            (
+                Bucket::from(vec![
+                    ("col1".to_string(), Some("val1".to_string())),
+                    ("col2".to_string(), None),
+                ]),
+                true,
+            ),
             // Non-match due to wrong value
-            (Bucket::from(vec![
-                ("col1".to_string(), Some("wrong".to_string())),
-                ("col2".to_string(), Some("val2".to_string())),
-            ]), false),
-            
+            (
+                Bucket::from(vec![
+                    ("col1".to_string(), Some("wrong".to_string())),
+                    ("col2".to_string(), Some("val2".to_string())),
+                ]),
+                false,
+            ),
             // Non-match due to extra column
-            (Bucket::from(vec![
-                ("col1".to_string(), Some("val1".to_string())),
-                ("col2".to_string(), Some("val2".to_string())),
-                ("col3".to_string(), Some("val3".to_string())),
-            ]), false),
-            
+            (
+                Bucket::from(vec![
+                    ("col1".to_string(), Some("val1".to_string())),
+                    ("col2".to_string(), Some("val2".to_string())),
+                    ("col3".to_string(), Some("val3".to_string())),
+                ]),
+                false,
+            ),
             // Non-match due to wrong column
-            (Bucket::from(vec![
-                ("wrong_col".to_string(), Some("val1".to_string())),
-            ]), false),
+            (
+                Bucket::from(vec![("wrong_col".to_string(), Some("val1".to_string()))]),
+                false,
+            ),
         ];
 
         // Test both constraint types with all test cases

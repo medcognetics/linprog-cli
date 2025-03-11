@@ -1,20 +1,21 @@
+use crate::bucket::Bucket;
 use arrow::{
-    array::{Array, StringArray, BooleanArray, Float64Array, Int64Array, UInt64Array, Date32Array, Date64Array, TimestampMicrosecondArray},
-    error::ArrowError,
     array::cast::AsArray,
-    datatypes::{Float64Type, Int64Type, UInt64Type, Date32Type, Date64Type, TimestampMicrosecondType},
+    array::{Array, StringArray},
+    datatypes::{
+        Date32Type, Date64Type, Float64Type, Int64Type, TimestampMicrosecondType, UInt64Type,
+    },
+    error::ArrowError,
 };
+use good_lp::{variable, ProblemVariables, Variable};
 use parquet::arrow::arrow_reader::ParquetRecordBatchReader;
 use parquet::errors::ParquetError;
 use snafu::{ResultExt, Snafu};
 use std::collections::HashMap;
 use std::collections::HashSet;
 use std::fs::File;
-use std::path::{Path, PathBuf};
-use good_lp::{Variable, variable, VariableDefinition, ProblemVariables};
 use std::hash::Hash;
-use crate::constraint::Constraint;
-use crate::bucket::Bucket;
+use std::path::{Path, PathBuf};
 
 const BATCH_SIZE: usize = 1000;
 
@@ -24,7 +25,10 @@ pub enum ReadError {
     InvalidPath { path: PathBuf },
 
     #[snafu(display("Missing index column: {}, available columns: {}", index_column, available_columns.join(", ")))]
-    MissingIndexColumn { index_column: String, available_columns: Vec<String> },
+    MissingIndexColumn {
+        index_column: String,
+        available_columns: Vec<String>,
+    },
 
     #[snafu(display("Unsupported type: {}", data_type))]
     UnsupportedType { data_type: String },
@@ -85,11 +89,16 @@ impl Row {
     }
 
     pub fn is_part_of_bucket(&self, bucket: &Bucket) -> bool {
-        bucket.iter().all(|(col, val)| self.get(col) == val.as_deref())
+        bucket
+            .iter()
+            .all(|(col, val)| self.get(col) == val.as_deref())
     }
 
     pub fn to_bucket(&self, columns: &[&String]) -> Bucket {
-        let values = columns.iter().map(|col| self.get(col).map(|s| s.to_string())).collect();
+        let values = columns
+            .iter()
+            .map(|col| self.get(col).map(|s| s.to_string()))
+            .collect();
         Bucket::new(columns.iter().map(|col| col.to_string()).collect(), values)
     }
 }
@@ -186,7 +195,9 @@ impl Table {
     pub fn sorted_iter(&self) -> impl Iterator<Item = &Row> {
         let mut indices: Vec<_> = self.rows.keys().collect();
         indices.sort();
-        indices.into_iter().map(|index| self.rows.get(index).unwrap())
+        indices
+            .into_iter()
+            .map(|index| self.rows.get(index).unwrap())
     }
 
     /// Returns an iterator over all indices in the table, sorted by index
@@ -197,7 +208,8 @@ impl Table {
     }
 
     pub fn bucket_size(&self, bucket: &Bucket) -> usize {
-        self.rows.values()
+        self.rows
+            .values()
             .filter(|row| row.is_part_of_bucket(bucket))
             .count()
     }
@@ -206,28 +218,33 @@ impl Table {
     /// Given a set of constrained columns and the values those columns can take,
     /// a variable assignment is created for each unique combination of values across all
     /// constrained columns.
-    /// 
+    ///
     /// For example, if we have:
     /// - Row 1: col1=val1, col2=val2
     /// - Row 2: col1=val1, col2=val1
     /// - Row 3: col1=val2, col2=val1
-    /// 
+    ///
     /// Then the variables created would be:
     /// {
     ///     (col1=val1, col2=val2): v1,
     ///     (col1=val1, col2=val1): v2,
     ///     (col1=val2, col2=val1): v3,
     /// }
-    /// 
+    ///
     /// Note that (col1=val2, col2=val2) would not get a variable since that combination
     /// never appears in the data.
-    pub fn create_variables(&self, container: &mut ProblemVariables, constrained_columns: &[&String]) -> HashMap<Bucket, Variable> {
+    pub fn create_variables(
+        &self,
+        container: &mut ProblemVariables,
+        constrained_columns: &[&String],
+    ) -> HashMap<Bucket, Variable> {
         let mut variables = HashMap::new();
 
         // Find all unique combinations of values that actually appear in the data
         let mut unique_combinations = HashSet::new();
         for row in self.rows.values() {
-            let combination = constrained_columns.iter()
+            let combination = constrained_columns
+                .iter()
                 .map(|&col| {
                     let value = row.get(col).map(|s| s.to_string());
                     (col.clone(), value)
@@ -238,7 +255,8 @@ impl Table {
 
         // Create a variable for each unique combination
         for combination in unique_combinations {
-            let name = combination.iter()
+            let name = combination
+                .iter()
                 .map(|(col, val)| format!("{}={}", col, val.clone().unwrap_or("null".to_string())))
                 .collect::<Vec<_>>()
                 .join(",");
@@ -294,14 +312,15 @@ impl Table {
             let batch = batch.context(ArrowSnafu)?;
 
             // Get index column array and convert to strings
-            let index_array = batch
-                .column_by_name(index_column)
-                .ok_or_else(|| ReadError::ArrowError {
-                    source: Box::new(ArrowError::InvalidArgumentError(format!(
-                        "Column {} not found",
-                        index_column
-                    ))),
-                })?;
+            let index_array =
+                batch
+                    .column_by_name(index_column)
+                    .ok_or_else(|| ReadError::ArrowError {
+                        source: Box::new(ArrowError::InvalidArgumentError(format!(
+                            "Column {} not found",
+                            index_column
+                        ))),
+                    })?;
             let index_strings = array_to_strings(index_array)?;
 
             // Convert all column arrays to strings
@@ -345,35 +364,53 @@ impl Table {
 /// Converts any Arrow array to a vector of Option<String>
 fn array_to_strings(array: &dyn Array) -> Result<Vec<Option<String>>, ReadError> {
     match array.data_type() {
-        arrow::datatypes::DataType::Utf8 => {
-            Ok(array.as_any().downcast_ref::<StringArray>().unwrap().iter().map(|x| x.map(|s| s.to_string())).collect())
-        }
-        arrow::datatypes::DataType::Boolean => {
-            Ok(array.as_boolean().iter().map(|x| x.map(|b| b.to_string())).collect())
-        }
-        arrow::datatypes::DataType::Float64 => {
-            Ok(array.as_primitive::<Float64Type>().iter().map(|x| x.map(|f| f.to_string())).collect())
-        }
-        arrow::datatypes::DataType::Int64 => {
-            Ok(array.as_primitive::<Int64Type>().iter().map(|x| x.map(|i| i.to_string())).collect())
-        }
-        arrow::datatypes::DataType::UInt64 => {
-            Ok(array.as_primitive::<UInt64Type>().iter().map(|x| x.map(|u| u.to_string())).collect())
-        }
-        arrow::datatypes::DataType::Date32 => {
-            Ok(array.as_primitive::<Date32Type>().iter().map(|x| x.map(|d| d.to_string())).collect())
-        }
-        arrow::datatypes::DataType::Date64 => {
-            Ok(array.as_primitive::<Date64Type>().iter().map(|x| x.map(|d| d.to_string())).collect())
-        }
+        arrow::datatypes::DataType::Utf8 => Ok(array
+            .as_any()
+            .downcast_ref::<StringArray>()
+            .unwrap()
+            .iter()
+            .map(|x| x.map(|s| s.to_string()))
+            .collect()),
+        arrow::datatypes::DataType::Boolean => Ok(array
+            .as_boolean()
+            .iter()
+            .map(|x| x.map(|b| b.to_string()))
+            .collect()),
+        arrow::datatypes::DataType::Float64 => Ok(array
+            .as_primitive::<Float64Type>()
+            .iter()
+            .map(|x| x.map(|f| f.to_string()))
+            .collect()),
+        arrow::datatypes::DataType::Int64 => Ok(array
+            .as_primitive::<Int64Type>()
+            .iter()
+            .map(|x| x.map(|i| i.to_string()))
+            .collect()),
+        arrow::datatypes::DataType::UInt64 => Ok(array
+            .as_primitive::<UInt64Type>()
+            .iter()
+            .map(|x| x.map(|u| u.to_string()))
+            .collect()),
+        arrow::datatypes::DataType::Date32 => Ok(array
+            .as_primitive::<Date32Type>()
+            .iter()
+            .map(|x| x.map(|d| d.to_string()))
+            .collect()),
+        arrow::datatypes::DataType::Date64 => Ok(array
+            .as_primitive::<Date64Type>()
+            .iter()
+            .map(|x| x.map(|d| d.to_string()))
+            .collect()),
         arrow::datatypes::DataType::Timestamp(arrow::datatypes::TimeUnit::Microsecond, _) => {
-            Ok(array.as_primitive::<TimestampMicrosecondType>().iter().map(|x| x.map(|t| t.to_string())).collect())
+            Ok(array
+                .as_primitive::<TimestampMicrosecondType>()
+                .iter()
+                .map(|x| x.map(|t| t.to_string()))
+                .collect())
         }
-        _ => {
-            Err(ReadError::UnsupportedType {
-                data_type: array.data_type().to_string(),
-            })
-        }
+        _ => Err(ReadError::UnsupportedType {
+            data_type: array.data_type().to_string(),
+        }),
     }
 }
 
@@ -381,11 +418,18 @@ fn array_to_strings(array: &dyn Array) -> Result<Vec<Option<String>>, ReadError>
 mod tests {
     use super::*;
 
+    use arrow::array::ArrayRef;
     use arrow::record_batch::RecordBatch;
+    use arrow::{
+        array::{
+            Array, BooleanArray, Date32Array, Date64Array, Float64Array, Int64Array, StringArray,
+            TimestampMicrosecondArray, UInt64Array,
+        },
+        datatypes::Int64Type,
+    };
+    use good_lp::variables;
     use rstest::rstest;
     use std::sync::Arc;
-    use arrow::array::ArrayRef;
-    use good_lp::{variables};
 
     #[test]
     fn test_row_creation_and_access() {
@@ -593,35 +637,50 @@ mod tests {
     fn test_array_to_strings_string() {
         let array: ArrayRef = Arc::new(StringArray::from(vec![Some("hello"), None, Some("world")]));
         let result = array_to_strings(&array).unwrap();
-        assert_eq!(result, vec![Some("hello".to_string()), None, Some("world".to_string())]);
+        assert_eq!(
+            result,
+            vec![Some("hello".to_string()), None, Some("world".to_string())]
+        );
     }
 
     #[test]
     fn test_array_to_strings_boolean() {
         let array: ArrayRef = Arc::new(BooleanArray::from(vec![Some(true), None, Some(false)]));
         let result = array_to_strings(&array).unwrap();
-        assert_eq!(result, vec![Some("true".to_string()), None, Some("false".to_string())]);
+        assert_eq!(
+            result,
+            vec![Some("true".to_string()), None, Some("false".to_string())]
+        );
     }
 
     #[test]
     fn test_array_to_strings_float64() {
         let array: ArrayRef = Arc::new(Float64Array::from(vec![Some(1.5), None, Some(-2.5)]));
         let result = array_to_strings(&array).unwrap();
-        assert_eq!(result, vec![Some("1.5".to_string()), None, Some("-2.5".to_string())]);
+        assert_eq!(
+            result,
+            vec![Some("1.5".to_string()), None, Some("-2.5".to_string())]
+        );
     }
 
     #[test]
     fn test_array_to_strings_int64() {
         let array: ArrayRef = Arc::new(Int64Array::from(vec![Some(1), None, Some(-2)]));
         let result = array_to_strings(&array).unwrap();
-        assert_eq!(result, vec![Some("1".to_string()), None, Some("-2".to_string())]);
+        assert_eq!(
+            result,
+            vec![Some("1".to_string()), None, Some("-2".to_string())]
+        );
     }
 
     #[test]
     fn test_array_to_strings_uint64() {
         let array: ArrayRef = Arc::new(UInt64Array::from(vec![Some(1), None, Some(2)]));
         let result = array_to_strings(&array).unwrap();
-        assert_eq!(result, vec![Some("1".to_string()), None, Some("2".to_string())]);
+        assert_eq!(
+            result,
+            vec![Some("1".to_string()), None, Some("2".to_string())]
+        );
     }
 
     #[test]
@@ -629,7 +688,10 @@ mod tests {
         // Date32 represents days since UNIX epoch
         let array: ArrayRef = Arc::new(Date32Array::from(vec![Some(0), None, Some(1)]));
         let result = array_to_strings(&array).unwrap();
-        assert_eq!(result, vec![Some("0".to_string()), None, Some("1".to_string())]);
+        assert_eq!(
+            result,
+            vec![Some("0".to_string()), None, Some("1".to_string())]
+        );
     }
 
     #[test]
@@ -637,21 +699,35 @@ mod tests {
         // Date64 represents milliseconds since UNIX epoch
         let array: ArrayRef = Arc::new(Date64Array::from(vec![Some(0), None, Some(86400000)])); // 0 and 1 day in ms
         let result = array_to_strings(&array).unwrap();
-        assert_eq!(result, vec![Some("0".to_string()), None, Some("86400000".to_string())]);
+        assert_eq!(
+            result,
+            vec![Some("0".to_string()), None, Some("86400000".to_string())]
+        );
     }
 
     #[test]
     fn test_array_to_strings_timestamp_microsecond() {
         // TimestampMicrosecond represents microseconds since UNIX epoch
-        let array: ArrayRef = Arc::new(TimestampMicrosecondArray::from(vec![Some(0), None, Some(1_000_000)])); // 0 and 1 second in μs
+        let array: ArrayRef = Arc::new(TimestampMicrosecondArray::from(vec![
+            Some(0),
+            None,
+            Some(1_000_000),
+        ])); // 0 and 1 second in μs
         let result = array_to_strings(&array).unwrap();
-        assert_eq!(result, vec![Some("0".to_string()), None, Some("1000000".to_string())]);
+        assert_eq!(
+            result,
+            vec![Some("0".to_string()), None, Some("1000000".to_string())]
+        );
     }
 
     #[test]
     fn test_array_to_strings_unsupported_type() {
         // Create a list array which is not supported
-        let array: ArrayRef = Arc::new(arrow::array::ListArray::from_iter_primitive::<Int64Type, _, _>([
+        let array: ArrayRef = Arc::new(arrow::array::ListArray::from_iter_primitive::<
+            Int64Type,
+            _,
+            _,
+        >([
             Some(vec![Some(1), Some(2)]),
             None,
             Some(vec![Some(3)]),
@@ -690,12 +766,10 @@ mod tests {
         ];
 
         let table = Table::new(&mut rows);
-        let constrained = vec![
-            "col1".to_string(),
-            "col2".to_string(),
-        ];
+        let constrained = vec!["col1".to_string(), "col2".to_string()];
         let mut container = variables!();
-        let variables = table.create_variables(&mut container, &constrained.iter().collect::<Vec<_>>());
+        let variables =
+            table.create_variables(&mut container, &constrained.iter().collect::<Vec<_>>());
 
         // Check we have exactly the combinations that appear in the data
         let expected_combinations = vec![
@@ -712,13 +786,17 @@ mod tests {
                 ("col2".to_string(), Some("val1".to_string())),
             ],
         ];
-        let expected_buckets = expected_combinations.iter().map(|c| Bucket::from(c)).collect::<Vec<_>>();
+        let expected_buckets = expected_combinations
+            .iter()
+            .map(|c| Bucket::from(c))
+            .collect::<Vec<_>>();
 
         assert_eq!(variables.len(), expected_combinations.len());
         for bucket in expected_buckets {
             assert!(
                 variables.contains_key(&bucket),
-                "Missing variable for combination: {:?}", bucket
+                "Missing variable for combination: {:?}",
+                bucket
             );
         }
 
@@ -751,27 +829,20 @@ mod tests {
         assert!(row.is_part_of_bucket(&matching_bucket));
 
         // Test partial match
-        let partial_bucket = Bucket::from(vec![
-            ("col1".to_string(), Some("val1".to_string())),
-        ]);
+        let partial_bucket = Bucket::from(vec![("col1".to_string(), Some("val1".to_string()))]);
         assert!(row.is_part_of_bucket(&partial_bucket));
 
         // Test non-match
-        let non_matching_bucket = Bucket::from(vec![
-            ("col1".to_string(), Some("val2".to_string())),
-        ]);
+        let non_matching_bucket =
+            Bucket::from(vec![("col1".to_string(), Some("val2".to_string()))]);
         assert!(!row.is_part_of_bucket(&non_matching_bucket));
 
         // Test with null value
-        let null_bucket = Bucket::from(vec![
-            ("col3".to_string(), None),
-        ]);
+        let null_bucket = Bucket::from(vec![("col3".to_string(), None)]);
         assert!(row.is_part_of_bucket(&null_bucket));
 
         // Test with non-existent column
-        let missing_col_bucket = Bucket::from(vec![
-            ("col4".to_string(), Some("val1".to_string())),
-        ]);
+        let missing_col_bucket = Bucket::from(vec![("col4".to_string(), Some("val1".to_string()))]);
         assert!(!row.is_part_of_bucket(&missing_col_bucket));
     }
 
@@ -805,9 +876,7 @@ mod tests {
         assert_eq!(table.bucket_size(&empty_bucket), 3);
 
         // Test single column match
-        let single_col_bucket = Bucket::from(vec![
-            ("col1".to_string(), Some("val1".to_string())),
-        ]);
+        let single_col_bucket = Bucket::from(vec![("col1".to_string(), Some("val1".to_string()))]);
         assert_eq!(table.bucket_size(&single_col_bucket), 3);
 
         // Test multiple column match
@@ -818,21 +887,15 @@ mod tests {
         assert_eq!(table.bucket_size(&multi_col_bucket), 1);
 
         // Test no matches
-        let no_match_bucket = Bucket::from(vec![
-            ("col1".to_string(), Some("val3".to_string())),
-        ]);
+        let no_match_bucket = Bucket::from(vec![("col1".to_string(), Some("val3".to_string()))]);
         assert_eq!(table.bucket_size(&no_match_bucket), 0);
 
         // Test with null value
-        let null_bucket = Bucket::from(vec![
-            ("col2".to_string(), None),
-        ]);
+        let null_bucket = Bucket::from(vec![("col2".to_string(), None)]);
         assert_eq!(table.bucket_size(&null_bucket), 1);
 
         // Test with non-existent column
-        let missing_col_bucket = Bucket::from(vec![
-            ("col3".to_string(), Some("val1".to_string())),
-        ]);
+        let missing_col_bucket = Bucket::from(vec![("col3".to_string(), Some("val1".to_string()))]);
         assert_eq!(table.bucket_size(&missing_col_bucket), 0);
     }
 }
