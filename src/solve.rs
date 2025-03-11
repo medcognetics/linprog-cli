@@ -43,6 +43,18 @@ impl<'a> Selection<'a> {
     pub fn is_empty(&self) -> bool {
         self.rows.is_empty()
     }
+
+    pub fn variables(&self) -> &HashMap<Bucket, Variable> {
+        &self.variables
+    }
+
+    pub fn rows(&self) -> &Vec<&'a Row> {
+        &self.rows
+    }
+
+    pub fn sample_sizes(&self) -> &HashMap<Bucket, usize> {
+        &self.sample_sizes
+    }
 }
 
 impl<'a> ToString for Selection<'a> {

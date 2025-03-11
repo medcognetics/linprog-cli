@@ -6,7 +6,6 @@ use case_selector::constraint::{AbsoluteConstraint, Constraint, FractionalConstr
 use case_selector::solve::Solver;
 use case_selector::table::Table;
 use clap::Parser;
-use good_lp::SolverModel;
 use std::collections::HashSet;
 
 #[derive(Parser, Debug)]

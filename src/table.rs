@@ -422,7 +422,7 @@ mod tests {
     use arrow::record_batch::RecordBatch;
     use arrow::{
         array::{
-            Array, BooleanArray, Date32Array, Date64Array, Float64Array, Int64Array, StringArray,
+            BooleanArray, Date32Array, Date64Array, Float64Array, Int64Array, StringArray,
             TimestampMicrosecondArray, UInt64Array,
         },
         datatypes::Int64Type,
