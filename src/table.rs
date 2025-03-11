@@ -12,7 +12,9 @@ use std::collections::HashSet;
 use std::fs::File;
 use std::path::{Path, PathBuf};
 use good_lp::{Variable, variable, VariableDefinition, ProblemVariables};
+use std::hash::Hash;
 use crate::constraint::Constraint;
+use crate::bucket::Bucket;
 
 const BATCH_SIZE: usize = 1000;
 
@@ -80,6 +82,21 @@ impl Row {
 
     pub fn index(&self) -> &str {
         &self.index
+    }
+
+    pub fn is_part_of_bucket(&self, bucket: &Bucket) -> bool {
+        bucket.iter().all(|(col, val)| self.get(col) == val.as_deref())
+    }
+
+    pub fn to_bucket(&self, columns: &[&String]) -> Bucket {
+        let values = columns.iter().map(|col| self.get(col).map(|s| s.to_string())).collect();
+        Bucket::new(columns.iter().map(|col| col.to_string()).collect(), values)
+    }
+}
+
+impl Hash for Row {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.index.hash(state);
     }
 }
 
@@ -179,6 +196,12 @@ impl Table {
         indices.into_iter()
     }
 
+    pub fn bucket_size(&self, bucket: &Bucket) -> usize {
+        self.rows.values()
+            .filter(|row| row.is_part_of_bucket(bucket))
+            .count()
+    }
+
     /// Assigns rows to variables based on the constraints.
     /// Given a set of constrained columns and the values those columns can take,
     /// a variable assignment is created for each unique combination of values across all
@@ -198,7 +221,7 @@ impl Table {
     /// 
     /// Note that (col1=val2, col2=val2) would not get a variable since that combination
     /// never appears in the data.
-    pub fn create_variables(&self, container: &mut ProblemVariables, constrained_columns: &[&String]) -> HashMap<Vec<(String, Option<String>)>, Variable> {
+    pub fn create_variables(&self, container: &mut ProblemVariables, constrained_columns: &[&String]) -> HashMap<Bucket, Variable> {
         let mut variables = HashMap::new();
 
         // Find all unique combinations of values that actually appear in the data
@@ -220,7 +243,7 @@ impl Table {
                 .collect::<Vec<_>>()
                 .join(",");
             let var = container.add(variable().min(0.0).max(1.0).name(name).initial(0.5));
-            variables.insert(combination, var);
+            variables.insert(Bucket::from(combination), var);
         }
 
         variables
@@ -279,7 +302,6 @@ impl Table {
                         index_column
                     ))),
                 })?;
-            println!("Index column {} has type {}", index_column, index_array.data_type());
             let index_strings = array_to_strings(index_array)?;
 
             // Convert all column arrays to strings
@@ -293,7 +315,6 @@ impl Table {
                             col
                         ))),
                     })?;
-                println!("Column {} has type {}", col, array.data_type());
                 column_values.insert(col, array_to_strings(array)?);
             }
 
@@ -691,12 +712,13 @@ mod tests {
                 ("col2".to_string(), Some("val1".to_string())),
             ],
         ];
+        let expected_buckets = expected_combinations.iter().map(|c| Bucket::from(c)).collect::<Vec<_>>();
 
         assert_eq!(variables.len(), expected_combinations.len());
-        for combination in expected_combinations {
+        for bucket in expected_buckets {
             assert!(
-                variables.contains_key(&combination),
-                "Missing variable for combination: {:?}", combination
+                variables.contains_key(&bucket),
+                "Missing variable for combination: {:?}", bucket
             );
         }
 
@@ -705,6 +727,112 @@ mod tests {
             ("col1".to_string(), Some("val2".to_string())),
             ("col2".to_string(), Some("val2".to_string())),
         ];
-        assert!(!variables.contains_key(&nonexistent));
+        let bucket = Bucket::from(nonexistent);
+        assert!(!variables.contains_key(&bucket));
+    }
+
+    #[test]
+    fn test_is_part_of_bucket() {
+        let mut values = HashMap::new();
+        values.insert("col1".to_string(), Some("val1".to_string()));
+        values.insert("col2".to_string(), Some("val2".to_string()));
+        values.insert("col3".to_string(), None);
+        let row = Row::new("index1".to_string(), values);
+
+        // Test empty bucket
+        let empty_bucket = Bucket::default();
+        assert!(row.is_part_of_bucket(&empty_bucket));
+
+        // Test full match
+        let matching_bucket = Bucket::from(vec![
+            ("col1".to_string(), Some("val1".to_string())),
+            ("col2".to_string(), Some("val2".to_string())),
+        ]);
+        assert!(row.is_part_of_bucket(&matching_bucket));
+
+        // Test partial match
+        let partial_bucket = Bucket::from(vec![
+            ("col1".to_string(), Some("val1".to_string())),
+        ]);
+        assert!(row.is_part_of_bucket(&partial_bucket));
+
+        // Test non-match
+        let non_matching_bucket = Bucket::from(vec![
+            ("col1".to_string(), Some("val2".to_string())),
+        ]);
+        assert!(!row.is_part_of_bucket(&non_matching_bucket));
+
+        // Test with null value
+        let null_bucket = Bucket::from(vec![
+            ("col3".to_string(), None),
+        ]);
+        assert!(row.is_part_of_bucket(&null_bucket));
+
+        // Test with non-existent column
+        let missing_col_bucket = Bucket::from(vec![
+            ("col4".to_string(), Some("val1".to_string())),
+        ]);
+        assert!(!row.is_part_of_bucket(&missing_col_bucket));
+    }
+
+    #[test]
+    fn test_bucket_size() {
+        let mut rows = vec![
+            {
+                let mut values = HashMap::new();
+                values.insert("col1".to_string(), Some("val1".to_string()));
+                values.insert("col2".to_string(), Some("val2".to_string()));
+                Row::new("1".to_string(), values)
+            },
+            {
+                let mut values = HashMap::new();
+                values.insert("col1".to_string(), Some("val1".to_string()));
+                values.insert("col2".to_string(), Some("val1".to_string()));
+                Row::new("2".to_string(), values)
+            },
+            {
+                let mut values = HashMap::new();
+                values.insert("col1".to_string(), Some("val1".to_string()));
+                values.insert("col2".to_string(), None);
+                Row::new("3".to_string(), values)
+            },
+        ];
+
+        let table = Table::new(&mut rows);
+
+        // Test empty bucket
+        let empty_bucket = Bucket::default();
+        assert_eq!(table.bucket_size(&empty_bucket), 3);
+
+        // Test single column match
+        let single_col_bucket = Bucket::from(vec![
+            ("col1".to_string(), Some("val1".to_string())),
+        ]);
+        assert_eq!(table.bucket_size(&single_col_bucket), 3);
+
+        // Test multiple column match
+        let multi_col_bucket = Bucket::from(vec![
+            ("col1".to_string(), Some("val1".to_string())),
+            ("col2".to_string(), Some("val2".to_string())),
+        ]);
+        assert_eq!(table.bucket_size(&multi_col_bucket), 1);
+
+        // Test no matches
+        let no_match_bucket = Bucket::from(vec![
+            ("col1".to_string(), Some("val3".to_string())),
+        ]);
+        assert_eq!(table.bucket_size(&no_match_bucket), 0);
+
+        // Test with null value
+        let null_bucket = Bucket::from(vec![
+            ("col2".to_string(), None),
+        ]);
+        assert_eq!(table.bucket_size(&null_bucket), 1);
+
+        // Test with non-existent column
+        let missing_col_bucket = Bucket::from(vec![
+            ("col3".to_string(), Some("val1".to_string())),
+        ]);
+        assert_eq!(table.bucket_size(&missing_col_bucket), 0);
     }
 }

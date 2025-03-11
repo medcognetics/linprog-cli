@@ -45,6 +45,13 @@ struct Args {
         value_parser = parse_quoted_constraint::<AbsoluteConstraint>
     )]
     absolute_constraints: Vec<AbsoluteConstraint>,
+
+    #[arg(
+        short = 'o',
+        long = "output",
+        help = "Output txt filepath to write the indices of the selected rows to",
+    )]
+    output: Option<PathBuf>,
 }
 
 fn parse_quoted_constraint<T: FromStr<Err = String>>(s: &str) -> Result<T, String> {
@@ -53,10 +60,6 @@ fn parse_quoted_constraint<T: FromStr<Err = String>>(s: &str) -> Result<T, Strin
 
 fn main() -> Result<(), Box<dyn Error>> {
     let args = Args::parse();
-
-    // Constraints are already parsed by clap
-    println!("Parsed {} fractional constraints", args.fractional_constraints.len());
-    println!("Parsed {} absolute constraints", args.absolute_constraints.len());
 
     // Read the parquet file
     let mut columns = HashSet::new();
@@ -71,11 +74,11 @@ fn main() -> Result<(), Box<dyn Error>> {
         columns.iter().map(|s| s.as_str()).collect::<Vec<_>>().as_slice(),
         &args.index_column
     )?;
-    println!("Read {} rows", table.len());
 
     let solver = Solver::new(args.total, args.fractional_constraints, args.absolute_constraints);
     let selected = solver.solve(&table)?;
     println!("{}", selected.to_string());
+
 
     Ok(())
 }

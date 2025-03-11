@@ -3,6 +3,8 @@ use std::fmt::Display;
 use std::str::FromStr;
 use std::string::ToString;
 
+use crate::bucket::Bucket;
+
 pub trait Constraint<T: PartialEq + PartialOrd> {
     fn columns(&self) -> &HashMap<String, String>;
     fn lower_bound(&self) -> Option<T>;
@@ -26,10 +28,14 @@ pub trait Constraint<T: PartialEq + PartialOrd> {
         self.columns().contains_key(column)
     }
 
-    fn applies_to_bucket(&self, bucket: &Vec<(String, Option<String>)>) -> bool {
+    fn applies_to_bucket(&self, bucket: &Bucket) -> bool {
         bucket.iter().all(|(col, val)| {
             if let Some(val) = val {
-                self.columns().get(col).unwrap() == val
+                if let Some(expected) = self.columns().get(col) {
+                    expected == val
+                } else {
+                    false
+                }
             } else {
                 self.columns().contains_key(col)
             }
@@ -597,5 +603,85 @@ mod tests {
         assert_eq!(abs.lower_bound, Some(50));
         assert_eq!(abs.upper_bound, Some(50));
         assert!(abs.is_equality());
+    }
+
+    #[rstest]
+    fn test_applies_to_bucket() {
+        // Test FractionalConstraint
+        let frac_constraint = FractionalConstraint {
+            columns: HashMap::from([
+                ("col1".to_string(), "val1".to_string()),
+                ("col2".to_string(), "val2".to_string()),
+            ]),
+            lower_bound: Some(0.5),
+            upper_bound: Some(1.0),
+        };
+
+        // Test AbsoluteConstraint
+        let abs_constraint = AbsoluteConstraint {
+            columns: HashMap::from([
+                ("col1".to_string(), "val1".to_string()),
+                ("col2".to_string(), "val2".to_string()),
+            ]),
+            lower_bound: Some(5),
+            upper_bound: Some(10),
+        };
+
+        // Test cases for both constraint types
+        let test_cases = vec![
+            // Empty bucket should match any constraint
+            (Bucket::default(), true),
+            
+            // Full match
+            (Bucket::from(vec![
+                ("col1".to_string(), Some("val1".to_string())),
+                ("col2".to_string(), Some("val2".to_string())),
+            ]), true),
+            
+            // Partial match with correct values
+            (Bucket::from(vec![
+                ("col1".to_string(), Some("val1".to_string())),
+            ]), true),
+            
+            // Partial match with null value
+            (Bucket::from(vec![
+                ("col1".to_string(), Some("val1".to_string())),
+                ("col2".to_string(), None),
+            ]), true),
+            
+            // Non-match due to wrong value
+            (Bucket::from(vec![
+                ("col1".to_string(), Some("wrong".to_string())),
+                ("col2".to_string(), Some("val2".to_string())),
+            ]), false),
+            
+            // Non-match due to extra column
+            (Bucket::from(vec![
+                ("col1".to_string(), Some("val1".to_string())),
+                ("col2".to_string(), Some("val2".to_string())),
+                ("col3".to_string(), Some("val3".to_string())),
+            ]), false),
+            
+            // Non-match due to wrong column
+            (Bucket::from(vec![
+                ("wrong_col".to_string(), Some("val1".to_string())),
+            ]), false),
+        ];
+
+        // Test both constraint types with all test cases
+        for (bucket, expected) in test_cases {
+            assert_eq!(
+                frac_constraint.applies_to_bucket(&bucket),
+                expected,
+                "FractionalConstraint failed for bucket: {:?}",
+                bucket
+            );
+            assert_eq!(
+                abs_constraint.applies_to_bucket(&bucket),
+                expected,
+                "AbsoluteConstraint failed for bucket: {:?}",
+                bucket
+            );
+        }
     }
 }
