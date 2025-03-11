@@ -21,6 +21,20 @@ pub trait Constraint<T: PartialEq + PartialOrd> {
             _ => false,
         }
     }
+
+    fn applies_to_column(&self, column: &str) -> bool {
+        self.columns().contains_key(column)
+    }
+
+    fn applies_to_bucket(&self, bucket: &Vec<(String, Option<String>)>) -> bool {
+        bucket.iter().all(|(col, val)| {
+            if let Some(val) = val {
+                self.columns().get(col).unwrap() == val
+            } else {
+                self.columns().contains_key(col)
+            }
+        })
+    }
 }
 
 trait BoundParser: Sized {
@@ -187,6 +201,31 @@ impl FromStr for FractionalConstraint {
 impl ToString for FractionalConstraint {
     fn to_string(&self) -> String {
         constraint_to_string(&self.columns, self.lower_bound, self.upper_bound)
+    }
+}
+
+impl FractionalConstraint {
+    /// Converts a fractional constraint to an absolute constraint by multiplying bounds by total.
+    /// Negative bounds or bounds that would result in negative values will be clamped to 0.
+    ///
+    /// # Arguments
+    /// * `total` - Value to multiply bounds by
+    pub fn to_absolute(&self, total: usize) -> AbsoluteConstraint {
+        let lower_bound = self.lower_bound.map(|x| {
+            let val = (x * total as f64).round() as i64;
+            if val < 0 { 0 } else { val as usize }
+        });
+        
+        let upper_bound = self.upper_bound.map(|x| {
+            let val = (x * total as f64).round() as i64;
+            if val < 0 { 0 } else { val as usize }
+        });
+
+        AbsoluteConstraint {
+            columns: self.columns.clone(),
+            lower_bound,
+            upper_bound,
+        }
     }
 }
 
@@ -516,5 +555,47 @@ mod tests {
         );
 
         assert_eq!(constraint_to_string::<f64>(&columns, None, None), "x:1 y:2");
+    }
+
+    #[rstest]
+    #[case(Some(0.3), None, 100, Some(30), None)]
+    #[case(None, Some(0.7), 100, None, Some(70))]
+    #[case(Some(0.3), Some(0.7), 100, Some(30), Some(70))]
+    #[case(Some(-0.1), Some(0.7), 100, Some(0), Some(70))]
+    #[case(Some(0.3), Some(-0.7), 100, Some(30), Some(0))]
+    #[case(Some(0.333), Some(0.666), 1000, Some(333), Some(666))]
+    fn test_to_absolute(
+        #[case] lower: Option<f64>,
+        #[case] upper: Option<f64>,
+        #[case] total: usize,
+        #[case] expected_lower: Option<usize>,
+        #[case] expected_upper: Option<usize>,
+    ) {
+        let columns = HashMap::from([("x".to_string(), "1".to_string())]);
+        let frac = FractionalConstraint {
+            columns: columns.clone(),
+            lower_bound: lower,
+            upper_bound: upper,
+        };
+        
+        let abs = frac.to_absolute(total);
+        assert_eq!(abs.columns, columns);
+        assert_eq!(abs.lower_bound, expected_lower);
+        assert_eq!(abs.upper_bound, expected_upper);
+    }
+
+    #[test]
+    fn test_to_absolute_equality() {
+        let columns = HashMap::from([("x".to_string(), "1".to_string())]);
+        let frac = FractionalConstraint {
+            columns,
+            lower_bound: Some(0.5),
+            upper_bound: Some(0.5),
+        };
+        
+        let abs = frac.to_absolute(100);
+        assert_eq!(abs.lower_bound, Some(50));
+        assert_eq!(abs.upper_bound, Some(50));
+        assert!(abs.is_equality());
     }
 }

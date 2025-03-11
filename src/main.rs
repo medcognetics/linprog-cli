@@ -7,6 +7,7 @@ use good_lp::{constraint, default_solver, variables, Solution, SolverModel};
 use std::collections::HashSet;
 use case_selector::constraint::{FractionalConstraint, AbsoluteConstraint, Constraint};
 use case_selector::table::Table;
+use case_selector::solve::Solver;
 
 #[derive(Parser, Debug)]
 #[command(author = "Scott Chase Waggener", version = env!("CARGO_PKG_VERSION"), about = "Select test cases from a Parquet file", long_about = None)]
@@ -71,6 +72,10 @@ fn main() -> Result<(), Box<dyn Error>> {
         &args.index_column
     )?;
     println!("Read {} rows", table.len());
+
+    let solver = Solver::new(args.total, args.fractional_constraints, args.absolute_constraints);
+    let selected = solver.solve(&table)?;
+    println!("{}", selected.to_string());
 
     Ok(())
 }

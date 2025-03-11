@@ -11,6 +11,8 @@ use std::collections::HashMap;
 use std::collections::HashSet;
 use std::fs::File;
 use std::path::{Path, PathBuf};
+use good_lp::{Variable, variable, VariableDefinition, ProblemVariables};
+use crate::constraint::Constraint;
 
 const BATCH_SIZE: usize = 1000;
 
@@ -74,6 +76,10 @@ impl Row {
 
     pub fn has_value(&self, key: &str) -> bool {
         self.values.get(key).map_or(false, |value| value.is_some())
+    }
+
+    pub fn index(&self) -> &str {
+        &self.index
     }
 }
 
@@ -157,6 +163,67 @@ impl Table {
     /// Returns an iterator over all rows in the table
     pub fn iter(&self) -> impl Iterator<Item = &Row> {
         self.rows.values()
+    }
+
+    /// Returns an iterator over all rows in the table, sorted by index
+    pub fn sorted_iter(&self) -> impl Iterator<Item = &Row> {
+        let mut indices: Vec<_> = self.rows.keys().collect();
+        indices.sort();
+        indices.into_iter().map(|index| self.rows.get(index).unwrap())
+    }
+
+    /// Returns an iterator over all indices in the table, sorted by index
+    pub fn sorted_indices(&self) -> impl Iterator<Item = &String> {
+        let mut indices: Vec<_> = self.rows.keys().collect();
+        indices.sort();
+        indices.into_iter()
+    }
+
+    /// Assigns rows to variables based on the constraints.
+    /// Given a set of constrained columns and the values those columns can take,
+    /// a variable assignment is created for each unique combination of values across all
+    /// constrained columns.
+    /// 
+    /// For example, if we have:
+    /// - Row 1: col1=val1, col2=val2
+    /// - Row 2: col1=val1, col2=val1
+    /// - Row 3: col1=val2, col2=val1
+    /// 
+    /// Then the variables created would be:
+    /// {
+    ///     (col1=val1, col2=val2): v1,
+    ///     (col1=val1, col2=val1): v2,
+    ///     (col1=val2, col2=val1): v3,
+    /// }
+    /// 
+    /// Note that (col1=val2, col2=val2) would not get a variable since that combination
+    /// never appears in the data.
+    pub fn create_variables(&self, container: &mut ProblemVariables, constrained_columns: &[&String]) -> HashMap<Vec<(String, Option<String>)>, Variable> {
+        let mut variables = HashMap::new();
+
+        // Find all unique combinations of values that actually appear in the data
+        let mut unique_combinations = HashSet::new();
+        for row in self.rows.values() {
+            let combination = constrained_columns.iter()
+                .map(|&col| {
+                    let value = row.get(col).map(|s| s.to_string());
+                    (col.clone(), value)
+                })
+                .collect::<Vec<_>>();
+            unique_combinations.insert(combination);
+        }
+
+        // Create a variable for each unique combination
+        for combination in unique_combinations {
+            let name = combination.iter()
+                .map(|(col, val)| format!("{}={}", col, val.clone().unwrap_or("null".to_string())))
+                .collect::<Vec<_>>()
+                .join(",");
+            let var = container.add(variable().min(0.0).max(1.0).name(name).initial(0.5));
+            variables.insert(combination, var);
+        }
+
+        variables
     }
 
     /// Returns a view of the table containing only rows that match the predicate
@@ -297,6 +364,7 @@ mod tests {
     use rstest::rstest;
     use std::sync::Arc;
     use arrow::array::ArrayRef;
+    use good_lp::{variables};
 
     #[test]
     fn test_row_creation_and_access() {
@@ -575,5 +643,68 @@ mod tests {
             }
             _ => panic!("Expected UnsupportedType error"),
         }
+    }
+
+    #[test]
+    fn test_create_variables() {
+        let mut rows = vec![
+            {
+                let mut values = HashMap::new();
+                values.insert("col1".to_string(), Some("val1".to_string()));
+                values.insert("col2".to_string(), Some("val2".to_string()));
+                Row::new("1".to_string(), values)
+            },
+            {
+                let mut values = HashMap::new();
+                values.insert("col1".to_string(), Some("val1".to_string()));
+                values.insert("col2".to_string(), Some("val1".to_string()));
+                Row::new("2".to_string(), values)
+            },
+            {
+                let mut values = HashMap::new();
+                values.insert("col1".to_string(), Some("val2".to_string()));
+                values.insert("col2".to_string(), Some("val1".to_string()));
+                Row::new("3".to_string(), values)
+            },
+        ];
+
+        let table = Table::new(&mut rows);
+        let constrained = vec![
+            "col1".to_string(),
+            "col2".to_string(),
+        ];
+        let mut container = variables!();
+        let variables = table.create_variables(&mut container, &constrained.iter().collect::<Vec<_>>());
+
+        // Check we have exactly the combinations that appear in the data
+        let expected_combinations = vec![
+            vec![
+                ("col1".to_string(), Some("val1".to_string())),
+                ("col2".to_string(), Some("val2".to_string())),
+            ],
+            vec![
+                ("col1".to_string(), Some("val1".to_string())),
+                ("col2".to_string(), Some("val1".to_string())),
+            ],
+            vec![
+                ("col1".to_string(), Some("val2".to_string())),
+                ("col2".to_string(), Some("val1".to_string())),
+            ],
+        ];
+
+        assert_eq!(variables.len(), expected_combinations.len());
+        for combination in expected_combinations {
+            assert!(
+                variables.contains_key(&combination),
+                "Missing variable for combination: {:?}", combination
+            );
+        }
+
+        // Check that non-existent combination doesn't have a variable
+        let nonexistent = vec![
+            ("col1".to_string(), Some("val2".to_string())),
+            ("col2".to_string(), Some("val2".to_string())),
+        ];
+        assert!(!variables.contains_key(&nonexistent));
     }
 }
