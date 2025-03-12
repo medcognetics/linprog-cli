@@ -359,6 +359,49 @@ impl Table {
 
         Ok(Table::new(&mut rows))
     }
+
+    /// Generates a summary report for specified columns showing value counts and percentages.
+    ///
+    /// # Arguments
+    /// * `columns` - List of column names to summarize
+    ///
+    /// # Returns
+    /// A formatted string containing value counts and percentages for each column
+    pub fn summarize(&self, columns: &[&str]) -> String {
+        let mut summary = String::new();
+        let total_rows = self.len() as f64;
+
+        for &column in columns {
+            // Count occurrences of each value
+            let mut value_counts: HashMap<Option<&str>, usize> = HashMap::new();
+            for row in self.rows.values() {
+                let value = row.get(column);
+                *value_counts.entry(value).or_insert(0) += 1;
+            }
+
+            // Sort values for consistent output
+            let mut values: Vec<_> = value_counts.iter().collect();
+            values.sort_by(|a, b| match (a.0, b.0) {
+                (Some(a_val), Some(b_val)) => a_val.cmp(b_val),
+                (None, Some(_)) => std::cmp::Ordering::Greater,
+                (Some(_), None) => std::cmp::Ordering::Less,
+                (None, None) => std::cmp::Ordering::Equal,
+            });
+
+            // Format the summary for this column
+            summary.push_str(&format!("\nSummary for \"{}\":\n", column));
+            for (value, count) in values {
+                let percentage = (*count as f64 / total_rows) * 100.0;
+                let value_str = value.unwrap_or("NULL");
+                summary.push_str(&format!(
+                    "  {} - {} ({:.1}%)\n",
+                    value_str, count, percentage
+                ));
+            }
+        }
+
+        summary
+    }
 }
 
 /// Converts any Arrow array to a vector of Option<String>
@@ -897,5 +940,34 @@ mod tests {
         // Test with non-existent column
         let missing_col_bucket = Bucket::from(vec![("col3".to_string(), Some("val1".to_string()))]);
         assert_eq!(table.bucket_size(&missing_col_bucket), 0);
+    }
+
+    #[test]
+    fn test_summarize() {
+        let mut rows = vec![
+            {
+                let mut values = HashMap::new();
+                values.insert("col1".to_string(), Some("value1".to_string()));
+                values.insert("col2".to_string(), Some("value2".to_string()));
+                Row::new("1".to_string(), values)
+            },
+            {
+                let mut values = HashMap::new();
+                values.insert("col1".to_string(), Some("value1".to_string()));
+                values.insert("col2".to_string(), Some("value1".to_string()));
+                Row::new("2".to_string(), values)
+            },
+            {
+                let mut values = HashMap::new();
+                values.insert("col1".to_string(), Some("value2".to_string()));
+                values.insert("col2".to_string(), Some("value1".to_string()));
+                Row::new("3".to_string(), values)
+            },
+        ];
+
+        let table = Table::new(&mut rows);
+        let summary = table.summarize(&["col1", "col2"]);
+        let expected = "\nSummary for \"col1\":\n  value1 - 2 (66.7%)\n  value2 - 1 (33.3%)\n\nSummary for \"col2\":\n  value1 - 2 (66.7%)\n  value2 - 1 (33.3%)\n";
+        assert_eq!(summary, expected);
     }
 }

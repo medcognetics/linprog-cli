@@ -5,10 +5,9 @@ use std::path::PathBuf;
 use std::str::FromStr;
 
 use case_selector::constraint::{AbsoluteConstraint, Constraint, FractionalConstraint};
-use case_selector::solve::Solver;
+use case_selector::solve::{Selection, Solver};
 use case_selector::table::Table;
 use clap::Parser;
-use std::collections::HashSet;
 
 #[derive(Parser, Debug)]
 #[command(author = "Scott Chase Waggener", version = env!("CARGO_PKG_VERSION"), about = "Select test cases from a Parquet file", long_about = None)]
@@ -61,6 +60,15 @@ struct Args {
 
     #[arg(short = 'v', long = "verbose", help = "Print verbose output")]
     verbose: bool,
+
+    #[arg(
+        short = 's',
+        long = "summarize",
+        help = "Columns to include in the summary report. Can be specified multiple times.",
+        num_args = 1..,
+        value_name = "COLUMN"
+    )]
+    summarize_columns: Vec<String>,
 }
 
 fn parse_quoted_constraint<T: FromStr<Err = String>>(s: &str) -> Result<T, String> {
@@ -71,15 +79,15 @@ fn main() -> Result<(), Box<dyn Error>> {
     let args = Args::parse();
 
     // Read the parquet file
-    let mut columns = HashSet::new();
+    let mut columns = Vec::new();
     for constraint in args.fractional_constraints.iter() {
-        columns.extend(constraint.columns().keys());
+        columns.extend(constraint.columns().keys().cloned());
     }
     for constraint in args.absolute_constraints.iter() {
-        columns.extend(constraint.columns().keys());
+        columns.extend(constraint.columns().keys().cloned());
     }
     let table = Table::try_from_parquet(
-        args.source,
+        args.source.clone(),
         columns
             .iter()
             .map(|s| s.as_str())
@@ -98,6 +106,48 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     let selected = solver.solve(&table)?;
     println!("{}", selected.to_string());
+
+    // Print summary for specified columns if any
+    if !args.summarize_columns.is_empty() {
+        // Summarize columns may not be included in the initial table read.
+        // We re-read the table with all columns needed for summarization
+        let mut all_columns = columns.clone();
+        all_columns.extend(args.summarize_columns.iter().cloned());
+        let table_with_summary_cols = Table::try_from_parquet(
+            args.source.clone(),
+            all_columns
+                .iter()
+                .map(|s| s.as_str())
+                .collect::<Vec<_>>()
+                .as_slice(),
+            &args.index_column,
+        )?;
+
+        // Create a new selection with updated rows that include the summary columns
+        let selected_rows: Vec<_> = selected
+            .rows()
+            .iter()
+            .map(|row| table_with_summary_cols.get(row.index()).unwrap())
+            .collect();
+        let updated_selection = Selection::new(
+            selected.variables().clone(),
+            selected_rows,
+            selected.sample_sizes().clone(),
+            selected.fractional_constraints().clone(),
+            selected.absolute_constraints().clone(),
+        );
+
+        // Get summary for selected rows
+        let summary = updated_selection.summarize(
+            args.summarize_columns
+                .iter()
+                .map(|s| s.as_str())
+                .collect::<Vec<_>>()
+                .as_slice(),
+        );
+        println!("\nColumn Summaries:");
+        println!("{}", summary);
+    }
 
     if let Some(output) = args.output {
         let mut file = File::create(output)?;

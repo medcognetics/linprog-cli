@@ -68,6 +68,14 @@ impl<'a> Selection<'a> {
         &self.sample_sizes
     }
 
+    pub fn fractional_constraints(&self) -> &Vec<FractionalConstraint> {
+        &self.fractional_constraints
+    }
+
+    pub fn absolute_constraints(&self) -> &Vec<AbsoluteConstraint> {
+        &self.absolute_constraints
+    }
+
     fn count_matching_rows<T: PartialEq + PartialOrd>(
         &self,
         constraint: &impl Constraint<T>,
@@ -80,6 +88,21 @@ impl<'a> Selection<'a> {
                 constraint.satisfied_by_bucket(&bucket)
             })
             .count()
+    }
+
+    /// Generates a summary report for specified columns showing value counts and percentages
+    /// for the selected rows.
+    ///
+    /// # Arguments
+    /// * `columns` - List of column names to summarize
+    ///
+    /// # Returns
+    /// A formatted string containing value counts and percentages for each column
+    pub fn summarize(&self, columns: &[&str]) -> String {
+        // Convert selected rows into a new table
+        let mut rows = self.rows.iter().map(|&row| row.clone()).collect();
+        let table = Table::new(&mut rows);
+        table.summarize(columns)
     }
 }
 
