@@ -1,4 +1,6 @@
 use std::error::Error;
+use std::fs::File;
+use std::io::Write;
 use std::path::PathBuf;
 use std::str::FromStr;
 
@@ -85,6 +87,19 @@ fn main() -> Result<(), Box<dyn Error>> {
     );
     let selected = solver.solve(&table)?;
     println!("{}", selected.to_string());
+
+    if let Some(output) = args.output {
+        let mut file = File::create(output)?;
+        file.write_all(
+            selected
+                .rows()
+                .iter()
+                .map(|r| r.index())
+                .collect::<Vec<_>>()
+                .join("\n")
+                .as_bytes(),
+        )?;
+    }
 
     Ok(())
 }

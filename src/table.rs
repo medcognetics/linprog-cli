@@ -597,7 +597,7 @@ mod tests {
             Field::new("value", DataType::Utf8, true),
         ]);
 
-        let id_array: ArrayRef = Arc::new(StringArray::from(vec!["1", "2", "3"]));
+        let id_array: ArrayRef = Arc::new(StringArray::from(vec!["1.2", "2.3", "3.4"]));
         let name_array: ArrayRef = Arc::new(StringArray::from(vec![Some("A"), None, Some("C")]));
         let value_array: ArrayRef =
             Arc::new(StringArray::from(vec![Some("X"), Some("Y"), Some("Z")]));
@@ -618,15 +618,15 @@ mod tests {
         // Verify the loaded data
         assert_eq!(table.len(), 3);
 
-        let row1 = table.get("1").unwrap();
+        let row1 = table.get("1.2").unwrap();
         assert_eq!(row1.get("name"), Some("A"));
         assert_eq!(row1.get("value"), Some("X"));
 
-        let row2 = table.get("2").unwrap();
+        let row2 = table.get("2.3").unwrap();
         assert_eq!(row2.get("name"), None);
         assert_eq!(row2.get("value"), Some("Y"));
 
-        let row3 = table.get("3").unwrap();
+        let row3 = table.get("3.4").unwrap();
         assert_eq!(row3.get("name"), Some("C"));
         assert_eq!(row3.get("value"), Some("Z"));
 
