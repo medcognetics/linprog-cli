@@ -9,6 +9,8 @@ use snafu::Snafu;
 use std::collections::HashMap;
 use std::collections::HashSet;
 
+const DEFAULT_NULL_COST: f64 = 1.0;
+
 #[derive(Debug, Snafu)]
 pub enum SolveError {
     #[snafu(display("No rows in table"))]
@@ -215,6 +217,7 @@ pub struct Solver {
     fractional_constraints: Vec<FractionalConstraint>,
     absolute_constraints: Vec<AbsoluteConstraint>,
     verbose: bool,
+    null_cost: f64,
 }
 
 impl Solver {
@@ -228,11 +231,18 @@ impl Solver {
             fractional_constraints,
             absolute_constraints,
             verbose: false,
+            null_cost: DEFAULT_NULL_COST,
         }
     }
 
-    pub fn verbose(&mut self, verbose: bool) {
+    pub fn verbose(&mut self, verbose: bool) -> &mut Self {
         self.verbose = verbose;
+        self
+    }
+
+    pub fn null_cost(&mut self, null_cost: f64) -> &mut Self {
+        self.null_cost = null_cost;
+        self
     }
 
     /// Gets the set of column names that are affected by the constraints.
@@ -379,15 +389,15 @@ impl Solver {
             .collect::<Vec<_>>()
     }
 
+    /// Creates the objective function for minimization. This objective penalizes
+    /// buckets with more null values. The penalty is proportional to the number
+    /// of null values.
     fn objective(&self, variables: &HashMap<Bucket, Variable>) -> Expression {
         variables
             .iter()
             .map(|(k, v)| {
-                if k.iter().any(|(_, value)| value.is_none()) {
-                    *v * 1.0
-                } else {
-                    *v * 0.0
-                }
+                let num_nulls = k.iter().filter(|(_, value)| value.is_none()).count();
+                *v * (self.null_cost * num_nulls as f64)
             })
             .sum::<Expression>()
     }

@@ -69,6 +69,15 @@ struct Args {
         value_name = "COLUMN"
     )]
     summarize_columns: Vec<String>,
+
+    #[arg(
+        short = 'n',
+        long = "null-cost",
+        help = "Cost of null values. Default is 1.0",
+        default_value_t = 1.0,
+        value_name = "COST"
+    )]
+    null_cost: f64,
 }
 
 fn parse_quoted_constraint<T: FromStr<Err = String>>(s: &str) -> Result<T, String> {
@@ -102,7 +111,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         args.fractional_constraints,
         args.absolute_constraints,
     );
-    solver.verbose(args.verbose);
+    solver.verbose(args.verbose).null_cost(args.null_cost);
 
     let selected = solver.solve(&table)?;
     println!("{}", selected.to_string());
