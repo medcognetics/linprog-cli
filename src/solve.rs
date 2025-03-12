@@ -8,6 +8,8 @@ use good_lp::{
 use snafu::Snafu;
 use std::collections::HashMap;
 use std::collections::HashSet;
+use std::fmt;
+use std::fmt::Display;
 
 const DEFAULT_NULL_COST: f64 = 1.0;
 
@@ -102,14 +104,14 @@ impl<'a> Selection<'a> {
     /// A formatted string containing value counts and percentages for each column
     pub fn summarize(&self, columns: &[&str]) -> String {
         // Convert selected rows into a new table
-        let mut rows = self.rows.iter().map(|&row| row.clone()).collect();
+        let mut rows = self.rows.iter().map(|&row| row.clone()).collect::<Vec<_>>();
         let table = Table::new(&mut rows);
         table.summarize(columns)
     }
 }
 
-impl<'a> ToString for Selection<'a> {
-    fn to_string(&self) -> String {
+impl<'a> Display for Selection<'a> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let mut s = String::new();
         s += &format!("Total: {} rows\n", self.len());
 
@@ -143,7 +145,7 @@ impl<'a> ToString for Selection<'a> {
 
                 s += &format!(
                     "  {}: {} rows {} (actual: {:.2}%)",
-                    constraint.to_string(),
+                    constraint,
                     matching,
                     if target_str.is_empty() {
                         String::new()
@@ -187,7 +189,7 @@ impl<'a> ToString for Selection<'a> {
 
                 s += &format!(
                     "  {}: {} rows {} (actual: {:.2}%)",
-                    constraint.to_string(),
+                    constraint,
                     matching,
                     if target_str.is_empty() {
                         String::new()
@@ -208,7 +210,7 @@ impl<'a> ToString for Selection<'a> {
             }
         }
 
-        s
+        write!(f, "{}", s)
     }
 }
 
@@ -251,7 +253,7 @@ impl Solver {
             .iter()
             .map(|c| c.columns().keys())
             .chain(self.absolute_constraints.iter().map(|c| c.columns().keys()))
-            .flat_map(|c| c)
+            .flatten()
             .collect()
     }
 
@@ -335,11 +337,11 @@ impl Solver {
         &self,
         variables: &HashMap<Bucket, Variable>,
         bucket_sizes: &HashMap<&Bucket, usize>,
-        constraints: &Vec<AbsoluteConstraint>,
+        constraints: &[AbsoluteConstraint],
     ) -> Vec<GLPConstraint> {
         constraints
             .iter()
-            .map(|constraint| {
+            .filter_map(|constraint| {
                 let expr = variables
                     .iter()
                     .map(|(k, v)| {
@@ -351,12 +353,8 @@ impl Solver {
                         }
                     })
                     .sum::<Expression>();
-                match constraint.lower_bound() {
-                    Some(lower) => Some(expr.geq(lower as f64)),
-                    None => None,
-                }
+                constraint.lower_bound().map(|lower| expr.geq(lower as f64))
             })
-            .filter_map(|c| c)
             .collect::<Vec<_>>()
     }
 
@@ -364,11 +362,11 @@ impl Solver {
         &self,
         variables: &HashMap<Bucket, Variable>,
         bucket_sizes: &HashMap<&Bucket, usize>,
-        constraints: &Vec<AbsoluteConstraint>,
+        constraints: &[AbsoluteConstraint],
     ) -> Vec<GLPConstraint> {
         constraints
             .iter()
-            .map(|constraint| {
+            .filter_map(|constraint| {
                 let expr = variables
                     .iter()
                     .map(|(k, v)| {
@@ -380,12 +378,8 @@ impl Solver {
                         }
                     })
                     .sum::<Expression>();
-                match constraint.upper_bound() {
-                    Some(upper) => Some(expr.leq(upper as f64)),
-                    None => None,
-                }
+                constraint.upper_bound().map(|upper| expr.leq(upper as f64))
             })
-            .filter_map(|c| c)
             .collect::<Vec<_>>()
     }
 
@@ -428,8 +422,8 @@ impl Solver {
         for (key, var) in variables {
             let rows = inverse_assignments.get(var).unwrap();
             let sample_size = sample_sizes.get(key).unwrap();
-            for i in 0..*sample_size {
-                selected_row_indices.push(rows[i]);
+            for row in rows.iter().take(*sample_size) {
+                selected_row_indices.push(*row);
             }
         }
         selected_row_indices
@@ -437,7 +431,7 @@ impl Solver {
 
     pub fn solve<'a>(&self, table: &'a Table) -> Result<Selection<'a>, SolveError> {
         // Check the total constraint
-        if table.len() == 0 {
+        if table.is_empty() {
             return Err(SolveError::EmptyTable);
         } else if self.total.1 > table.len() {
             return Err(SolveError::InvalidTotal {
@@ -471,7 +465,7 @@ impl Solver {
             .collect::<Vec<_>>();
         let all_constraints = converted_constraints
             .into_iter()
-            .chain(self.absolute_constraints.iter().map(|c| c.clone()))
+            .chain(self.absolute_constraints.iter().cloned())
             .collect::<Vec<_>>();
 
         // Create expressions for the total constraint

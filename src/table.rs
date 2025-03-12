@@ -133,7 +133,7 @@ pub struct Table {
 }
 
 impl Table {
-    pub fn new(rows: &mut Vec<Row>) -> Self {
+    pub fn new(rows: &mut [Row]) -> Self {
         // Ensure all rows have the same set of columns, filling in missing values with None
         let column_names: HashSet<_> = rows
             .iter()
@@ -157,6 +157,10 @@ impl Table {
 
     pub fn len(&self) -> usize {
         self.rows.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.rows.is_empty()
     }
 
     pub fn num_columns(&self) -> usize {
@@ -274,7 +278,7 @@ impl Table {
     ///
     /// # Returns
     /// A vector of references to matching rows
-    pub fn filter<'a, F>(&'a self, predicate: F) -> Vec<&'a Row>
+    pub fn filter<F>(&self, predicate: F) -> Vec<&Row>
     where
         F: Fn(&Row) -> bool,
     {
@@ -304,11 +308,10 @@ impl Table {
         }
 
         let file = File::open(path).context(IOSnafu)?;
-        let mut reader =
-            ParquetRecordBatchReader::try_new(file, BATCH_SIZE).context(ParquetSnafu)?;
+        let reader = ParquetRecordBatchReader::try_new(file, BATCH_SIZE).context(ParquetSnafu)?;
         let mut rows = Vec::new();
 
-        while let Some(batch) = reader.next() {
+        for batch in reader {
             let batch = batch.context(ArrowSnafu)?;
 
             // Get index column array and convert to strings

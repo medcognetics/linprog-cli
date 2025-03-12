@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::fmt;
 use std::fmt::Display;
 use std::str::FromStr;
 use std::string::ToString;
@@ -80,7 +81,7 @@ struct ParsedConstraint<T> {
 
 fn parse_constraint<T: BoundParser + Clone>(s: &str) -> Result<ParsedConstraint<T>, String> {
     let parts: Vec<&str> = s.split_whitespace().collect();
-    if parts.len() < 1 {
+    if parts.is_empty() {
         return Err("Constraint must have at least one term".to_string());
     }
 
@@ -216,9 +217,10 @@ impl FromStr for FractionalConstraint {
     }
 }
 
-impl ToString for FractionalConstraint {
-    fn to_string(&self) -> String {
-        constraint_to_string(&self.columns, self.lower_bound, self.upper_bound)
+impl Display for FractionalConstraint {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let s = constraint_to_string(&self.columns, self.lower_bound, self.upper_bound);
+        write!(f, "{}", s)
     }
 }
 
@@ -289,9 +291,10 @@ impl FromStr for AbsoluteConstraint {
     }
 }
 
-impl ToString for AbsoluteConstraint {
-    fn to_string(&self) -> String {
-        constraint_to_string(&self.columns, self.lower_bound, self.upper_bound)
+impl Display for AbsoluteConstraint {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let s = constraint_to_string(&self.columns, self.lower_bound, self.upper_bound);
+        write!(f, "{}", s)
     }
 }
 

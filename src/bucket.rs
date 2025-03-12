@@ -1,6 +1,6 @@
 use crate::table::Row;
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
 /// A bucket represents a unique combination of column:value pairs across
 /// some number of columns..
 pub struct Bucket {
@@ -33,6 +33,10 @@ impl Bucket {
         self.columns.len()
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.columns.is_empty()
+    }
+
     pub fn columns(&self) -> &Vec<String> {
         &self.columns
     }
@@ -53,18 +57,9 @@ impl Bucket {
     pub fn get(&self, column: &str) -> Option<&str> {
         let idx = self.columns.iter().position(|c| c == column);
         if let Some(idx) = idx {
-            self.values[idx].as_ref().map(|s| s.as_str())
+            self.values[idx].as_deref()
         } else {
             None
-        }
-    }
-}
-
-impl Default for Bucket {
-    fn default() -> Self {
-        Self {
-            columns: vec![],
-            values: vec![],
         }
     }
 }

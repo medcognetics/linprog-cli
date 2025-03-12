@@ -114,7 +114,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     solver.verbose(args.verbose).null_cost(args.null_cost);
 
     let selected = solver.solve(&table)?;
-    println!("{}", selected.to_string());
+    println!("{}", selected);
 
     // Print summary for specified columns if any
     if !args.summarize_columns.is_empty() {
