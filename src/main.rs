@@ -9,6 +9,17 @@ use case_selector::solve::{Selection, Solver};
 use case_selector::table::Table;
 use clap::Parser;
 
+fn validate_null_cost(s: &str) -> Result<f64, String> {
+    let value = s
+        .parse::<f64>()
+        .map_err(|_| "Not a valid float".to_string())?;
+    if value < 0.0 {
+        Err("Null cost must be non-negative".to_string())
+    } else {
+        Ok(value)
+    }
+}
+
 #[derive(Parser, Debug)]
 #[command(author = "Scott Chase Waggener", version = env!("CARGO_PKG_VERSION"), about = "Select test cases from a Parquet file", long_about = None)]
 struct Args {
@@ -75,7 +86,8 @@ struct Args {
         long = "null-cost",
         help = "Cost of null values. Default is 1.0",
         default_value_t = 1.0,
-        value_name = "COST"
+        value_name = "COST",
+        value_parser = validate_null_cost
     )]
     null_cost: f64,
 }
@@ -261,5 +273,13 @@ mod tests {
 
         // Verify total count
         assert!(result.len() >= 1);
+    }
+
+    #[test]
+    fn test_validate_null_cost() {
+        assert!(validate_null_cost("1.0").is_ok());
+        assert!(validate_null_cost("0.0").is_ok());
+        assert!(validate_null_cost("-1.0").is_err());
+        assert!(validate_null_cost("invalid").is_err());
     }
 }
