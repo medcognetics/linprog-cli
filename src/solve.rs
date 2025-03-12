@@ -86,14 +86,6 @@ impl<'a> Selection<'a> {
 impl<'a> ToString for Selection<'a> {
     fn to_string(&self) -> String {
         let mut s = String::new();
-        s += "Solution:\n";
-
-        // Report bucket sizes and percentages
-        s += "Bucket Sizes:\n";
-        for (key, size) in &self.sample_sizes {
-            let percent = (*size as f64 / self.len() as f64) * 100.0;
-            s += &format!("  {:?}: {} ({:.2}%)\n", key, size, percent);
-        }
         s += &format!("Total: {} rows\n", self.len());
 
         // Report fractional constraints
@@ -687,11 +679,10 @@ mod tests {
         let result = solver.solve(&table).unwrap();
 
         let output = result.to_string();
+        println!("{}", output);
 
         // Check that the output contains bucket sizes
-        assert!(output.contains("Bucket Sizes:"));
         assert!(output.contains("Total: 2 rows"));
-        println!("{}", output);
 
         // Check that it contains constraint sections
         assert!(output.contains("Fractional Constraints:"));
