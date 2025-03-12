@@ -25,8 +25,10 @@ pub enum SolveError {
 
 pub struct Selection<'a> {
     variables: HashMap<Bucket, Variable>,
-    rows: Vec<&'a Row>, // Store indices instead of references
+    rows: Vec<&'a Row>,
     sample_sizes: HashMap<Bucket, usize>,
+    fractional_constraints: Vec<FractionalConstraint>,
+    absolute_constraints: Vec<AbsoluteConstraint>,
 }
 
 impl<'a> Selection<'a> {
@@ -34,11 +36,15 @@ impl<'a> Selection<'a> {
         variables: HashMap<Bucket, Variable>,
         rows: Vec<&'a Row>,
         sample_sizes: HashMap<Bucket, usize>,
+        fractional_constraints: Vec<FractionalConstraint>,
+        absolute_constraints: Vec<AbsoluteConstraint>,
     ) -> Self {
         Self {
             variables,
             rows,
             sample_sizes,
+            fractional_constraints,
+            absolute_constraints,
         }
     }
 
@@ -61,30 +67,144 @@ impl<'a> Selection<'a> {
     pub fn sample_sizes(&self) -> &HashMap<Bucket, usize> {
         &self.sample_sizes
     }
+
+    fn count_matching_rows<T: PartialEq + PartialOrd>(
+        &self,
+        constraint: &impl Constraint<T>,
+    ) -> usize {
+        self.rows
+            .iter()
+            .filter(|row| {
+                let bucket =
+                    row.to_bucket(constraint.columns().keys().collect::<Vec<_>>().as_slice());
+                constraint.satisfied_by_bucket(&bucket)
+            })
+            .count()
+    }
 }
 
 impl<'a> ToString for Selection<'a> {
     fn to_string(&self) -> String {
         let mut s = String::new();
         s += "Solution:\n";
+
+        // Report bucket sizes and percentages
+        s += "Bucket Sizes:\n";
         for (key, size) in &self.sample_sizes {
             let percent = (*size as f64 / self.len() as f64) * 100.0;
             s += &format!("  {:?}: {} ({:.2}%)\n", key, size, percent);
         }
-        s += &format!("Total: {} rows", self.len());
+        s += &format!("Total: {} rows\n", self.len());
+
+        // Report fractional constraints
+        if !self.fractional_constraints.is_empty() {
+            s += "\nFractional Constraints:\n";
+            for constraint in &self.fractional_constraints {
+                let matching = self.count_matching_rows(constraint);
+                let fraction = matching as f64 / self.len() as f64;
+
+                // Calculate target number of rows based on bounds
+                let target_str = match (constraint.lower_bound(), constraint.upper_bound()) {
+                    (Some(lower), Some(upper)) if lower == upper => {
+                        format!("target: {}", (lower * self.len() as f64).round() as usize)
+                    }
+                    (Some(lower), Some(upper)) => {
+                        format!(
+                            "target: {}-{}",
+                            (lower * self.len() as f64).round() as usize,
+                            (upper * self.len() as f64).round() as usize
+                        )
+                    }
+                    (Some(lower), None) => {
+                        format!("target: ≥{}", (lower * self.len() as f64).round() as usize)
+                    }
+                    (None, Some(upper)) => {
+                        format!("target: ≤{}", (upper * self.len() as f64).round() as usize)
+                    }
+                    (None, None) => String::new(),
+                };
+
+                s += &format!(
+                    "  {}: {} rows {} (actual: {:.2}%)",
+                    constraint.to_string(),
+                    matching,
+                    if target_str.is_empty() {
+                        String::new()
+                    } else {
+                        format!("({})", target_str)
+                    },
+                    (matching as f64 / self.len() as f64) * 100.0
+                );
+
+                // Check if constraint is satisfied
+                let satisfied = match (constraint.lower_bound(), constraint.upper_bound()) {
+                    (Some(lower), Some(upper)) => fraction >= lower && fraction <= upper,
+                    (Some(lower), None) => fraction >= lower,
+                    (None, Some(upper)) => fraction <= upper,
+                    (None, None) => true,
+                };
+                s += &format!(" [{}]\n", if satisfied { "✓" } else { "✗" });
+            }
+        }
+
+        // Report absolute constraints
+        if !self.absolute_constraints.is_empty() {
+            s += "\nAbsolute Constraints:\n";
+            for constraint in &self.absolute_constraints {
+                let matching = self.count_matching_rows(constraint);
+                let target_str = match (constraint.lower_bound(), constraint.upper_bound()) {
+                    (Some(lower), Some(upper)) if lower == upper => {
+                        format!("target: {}", lower)
+                    }
+                    (Some(lower), Some(upper)) => {
+                        format!("target: {}-{}", lower, upper)
+                    }
+                    (Some(lower), None) => {
+                        format!("target: ≥{}", lower)
+                    }
+                    (None, Some(upper)) => {
+                        format!("target: ≤{}", upper)
+                    }
+                    (None, None) => String::new(),
+                };
+
+                s += &format!(
+                    "  {}: {} rows {} (actual: {:.2}%)",
+                    constraint.to_string(),
+                    matching,
+                    if target_str.is_empty() {
+                        String::new()
+                    } else {
+                        format!("({})", target_str)
+                    },
+                    (matching as f64 / self.len() as f64) * 100.0
+                );
+
+                // Check if constraint is satisfied
+                let satisfied = match (constraint.lower_bound(), constraint.upper_bound()) {
+                    (Some(lower), Some(upper)) => matching >= lower && matching <= upper,
+                    (Some(lower), None) => matching >= lower,
+                    (None, Some(upper)) => matching <= upper,
+                    (None, None) => true,
+                };
+                s += &format!(" [{}]\n", if satisfied { "✓" } else { "✗" });
+            }
+        }
+
         s
     }
 }
 
 pub struct Solver {
-    total: usize,
+    total: (usize, usize),
     fractional_constraints: Vec<FractionalConstraint>,
     absolute_constraints: Vec<AbsoluteConstraint>,
+    verbose: bool,
 }
 
 impl Solver {
     pub fn new(
-        total: usize,
+        total: (usize, usize),
         fractional_constraints: Vec<FractionalConstraint>,
         absolute_constraints: Vec<AbsoluteConstraint>,
     ) -> Self {
@@ -92,11 +212,16 @@ impl Solver {
             total,
             fractional_constraints,
             absolute_constraints,
+            verbose: false,
         }
     }
 
+    pub fn verbose(&mut self, verbose: bool) {
+        self.verbose = verbose;
+    }
+
     /// Gets the set of column names that are affected by the constraints.
-    pub fn constrained_columns(&self) -> HashSet<&String> {
+    fn constrained_columns(&self) -> HashSet<&String> {
         self.fractional_constraints
             .iter()
             .map(|c| c.columns().keys())
@@ -114,7 +239,7 @@ impl Solver {
         table.create_variables(container, &constrained_columns)
     }
 
-    fn bucket_sizes<'a>(
+    pub fn bucket_sizes<'a>(
         &self,
         table: &Table,
         buckets: &[&'a Bucket],
@@ -166,15 +291,19 @@ impl Solver {
         &self,
         variables: &HashMap<Bucket, Variable>,
         bucket_sizes: &HashMap<&Bucket, usize>,
-    ) -> GLPConstraint {
-        variables
+    ) -> Vec<GLPConstraint> {
+        let expr = variables
             .iter()
             .map(|(k, v)| {
                 let size = bucket_sizes.get(k).unwrap();
                 *v * (*size as f64)
             })
-            .sum::<Expression>()
-            .eq(self.total as f64)
+            .sum::<Expression>();
+
+        vec![
+            expr.clone().geq(self.total.0 as f64),
+            expr.leq(self.total.1 as f64),
+        ]
     }
 
     fn lower_bounds(
@@ -189,7 +318,7 @@ impl Solver {
                 let expr = variables
                     .iter()
                     .map(|(k, v)| {
-                        if constraint.applies_to_bucket(k) {
+                        if constraint.satisfied_by_bucket(k) {
                             let size = bucket_sizes.get(k).unwrap();
                             *v * (*size as f64)
                         } else {
@@ -218,7 +347,7 @@ impl Solver {
                 let expr = variables
                     .iter()
                     .map(|(k, v)| {
-                        if constraint.applies_to_bucket(k) {
+                        if constraint.satisfied_by_bucket(k) {
                             let size = bucket_sizes.get(k).unwrap();
                             *v * (*size as f64)
                         } else {
@@ -285,9 +414,9 @@ impl Solver {
         // Check the total constraint
         if table.len() == 0 {
             return Err(SolveError::EmptyTable);
-        } else if self.total > table.len() {
+        } else if self.total.1 > table.len() {
             return Err(SolveError::InvalidTotal {
-                total: self.total,
+                total: self.total.1,
                 num_rows: table.len(),
             });
         }
@@ -301,24 +430,48 @@ impl Solver {
         // Determine the size of each bucket
         let buckets = variables.keys().collect::<Vec<_>>();
         let bucket_sizes = self.bucket_sizes(table, &buckets);
+        if self.verbose {
+            println!("Bucket sizes:");
+            for (bucket, size) in &bucket_sizes {
+                println!("  {:?}: {}", bucket, size);
+            }
+            println!();
+        }
 
         // Convert fractional constraints to absolute constraints
         let converted_constraints = self
             .fractional_constraints
             .iter()
-            .map(|c| c.to_absolute(self.total))
+            .map(|c| c.to_absolute(self.total.1))
             .collect::<Vec<_>>();
         let all_constraints = converted_constraints
             .into_iter()
             .chain(self.absolute_constraints.iter().map(|c| c.clone()))
             .collect::<Vec<_>>();
 
-        // Create expression for the total constraint
-        let total_constraint = self.total_constraint(&variables, &bucket_sizes);
+        // Create expressions for the total constraint
+        let total_constraints = self.total_constraint(&variables, &bucket_sizes);
 
         // Create expressions for each constraint
         let lower_bounds = self.lower_bounds(&variables, &bucket_sizes, &all_constraints);
         let upper_bounds = self.upper_bounds(&variables, &bucket_sizes, &all_constraints);
+        if self.verbose {
+            println!("Total constraints:");
+            for constraint in &total_constraints {
+                println!("  {:?}", constraint);
+            }
+            println!();
+            println!("Lower bounds:");
+            for constraint in &lower_bounds {
+                println!("  {:?}", constraint);
+            }
+            println!();
+            println!("Upper bounds:");
+            for constraint in &upper_bounds {
+                println!("  {:?}", constraint);
+            }
+            println!();
+        }
 
         // Create the optimization target
         let objective = self.objective(&variables);
@@ -327,7 +480,7 @@ impl Solver {
         let problem = container
             .minimise(objective)
             .using(default_solver)
-            .with(total_constraint)
+            .with_all(total_constraints)
             .with_all(lower_bounds)
             .with_all(upper_bounds);
 
@@ -364,6 +517,8 @@ impl Solver {
                 .into_iter()
                 .map(|(k, v)| (k.clone(), v))
                 .collect(),
+            fractional_constraints: self.fractional_constraints.clone(),
+            absolute_constraints: self.absolute_constraints.clone(),
         };
         Ok(selection)
     }
@@ -411,7 +566,7 @@ mod tests {
     #[test]
     fn test_basic_solve() {
         let table = create_test_table();
-        let solver = Solver::new(2, vec![], vec![]);
+        let solver = Solver::new((2, 2), vec![], vec![]);
         let result = solver.solve(&table).unwrap();
 
         assert_eq!(result.len(), 2);
@@ -420,7 +575,7 @@ mod tests {
     #[test]
     fn test_invalid_total() {
         let table = create_test_table();
-        let solver = Solver::new(4, vec![], vec![]);
+        let solver = Solver::new((4, 4), vec![], vec![]);
         match solver.solve(&table) {
             Err(SolveError::InvalidTotal { total, num_rows }) => {
                 assert_eq!(total, 4);
@@ -442,7 +597,7 @@ mod tests {
         let table = create_test_table();
         let constraint =
             AbsoluteConstraint::from_str(&format!("{}:{} = {}", column, value, target)).unwrap();
-        let solver = Solver::new(total, vec![], vec![constraint]);
+        let solver = Solver::new((total, total), vec![], vec![constraint]);
         let result = solver.solve(&table).unwrap();
 
         let matching_rows = result
@@ -457,7 +612,7 @@ mod tests {
     fn test_fractional_constraint() {
         let table = create_test_table();
         let constraint = FractionalConstraint::from_str("category:A = 0.5").unwrap();
-        let solver = Solver::new(2, vec![constraint], vec![]);
+        let solver = Solver::new((2, 2), vec![constraint], vec![]);
         let result = solver.solve(&table).unwrap();
 
         let a_count = result
@@ -472,7 +627,7 @@ mod tests {
     fn test_empty_table() {
         let mut rows = Vec::new();
         let table = Table::new(&mut rows);
-        let solver = Solver::new(0, vec![], vec![]);
+        let solver = Solver::new((0, 0), vec![], vec![]);
         match solver.solve(&table) {
             Err(SolveError::EmptyTable) => (),
             _ => panic!("Expected EmptyTable error"),
@@ -483,7 +638,7 @@ mod tests {
     fn test_constrained_columns() {
         let fractional = FractionalConstraint::from_str("col1:val1 >= 0.5").unwrap();
         let absolute = AbsoluteConstraint::from_str("col2:val2 >= 1").unwrap();
-        let solver = Solver::new(1, vec![fractional], vec![absolute]);
+        let solver = Solver::new((1, 1), vec![fractional], vec![absolute]);
 
         let columns = solver.constrained_columns();
         assert!(columns.contains(&"col1".to_string()));
@@ -499,7 +654,7 @@ mod tests {
         // - 100% must be category A (2 rows)
         // - Total of 3 rows required
         let fractional = FractionalConstraint::from_str("category:A = 1.0").unwrap();
-        let solver = Solver::new(3, vec![fractional], vec![]);
+        let solver = Solver::new((3, 3), vec![fractional], vec![]);
 
         match solver.solve(&table) {
             Err(SolveError::Infeasible {
@@ -521,5 +676,94 @@ mod tests {
             }
             _ => panic!("Expected Infeasible error"),
         }
+    }
+
+    #[test]
+    fn test_to_string_with_constraints() {
+        let table = create_test_table();
+        let fractional = FractionalConstraint::from_str("category:A = 0.5").unwrap();
+        let absolute = AbsoluteConstraint::from_str("category:B = 1").unwrap();
+        let solver = Solver::new((2, 2), vec![fractional], vec![absolute]);
+        let result = solver.solve(&table).unwrap();
+
+        let output = result.to_string();
+
+        // Check that the output contains bucket sizes
+        assert!(output.contains("Bucket Sizes:"));
+        assert!(output.contains("Total: 2 rows"));
+        println!("{}", output);
+
+        // Check that it contains constraint sections
+        assert!(output.contains("Fractional Constraints:"));
+        assert!(output.contains("category:A >= 0.5 <= 0.5"));
+        assert!(output.contains("Absolute Constraints:"));
+        assert!(output.contains("category:B >= 1 <= 1"));
+
+        // Check that it shows satisfaction status
+        assert!(output.contains("[✓]") || output.contains("[✗]"));
+    }
+
+    #[test]
+    fn test_count_matching_rows() {
+        let table = create_test_table();
+        // Select 2 rows total, with exactly 1 category B
+        let absolute = AbsoluteConstraint::from_str("category:B = 1").unwrap();
+        let solver = Solver::new((2, 2), vec![], vec![absolute]);
+        let result = solver.solve(&table).unwrap();
+
+        // Verify that count_matching_rows returns 1 for category B
+        let count_b =
+            result.count_matching_rows(&AbsoluteConstraint::from_str("category:B = 1").unwrap());
+        assert_eq!(
+            count_b, 1,
+            "Should only count category B rows from selected rows"
+        );
+
+        // Verify total selected rows
+        assert_eq!(result.len(), 2, "Should have selected exactly 2 rows");
+    }
+
+    #[test]
+    fn test_large_table_with_absolute_constraint() {
+        // Create a test table with 1000 rows
+        let mut rows = Vec::new();
+        for i in 0..1000 {
+            let is_biopsy = i < 100; // First 100 rows are biopsy proven
+            let is_malignant = i < 50; // First 50 rows are malignant
+            rows.push(Row::new(
+                i.to_string(),
+                vec![
+                    ("is_biopsy_proven".to_string(), Some(is_biopsy.to_string())),
+                    ("is_malignant".to_string(), Some(is_malignant.to_string())),
+                ]
+                .into_iter()
+                .collect(),
+            ));
+        }
+        let table = Table::new(&mut rows);
+
+        // Create constraint: at least 25 biopsy proven non-malignant cases
+        let constraint =
+            AbsoluteConstraint::from_str("is_biopsy_proven:true is_malignant:false >= 25").unwrap();
+
+        // Select 800 total cases
+        let solver = Solver::new((800, 800), vec![], vec![constraint.clone()]);
+        let result = solver.solve(&table).unwrap();
+
+        // Count matching rows in the selection
+        let matching = result.count_matching_rows(&constraint);
+        assert!(
+            matching >= 25,
+            "Expected at least 25 matching rows, got {}",
+            matching
+        );
+        assert!(
+            matching < 800,
+            "Expected fewer than 800 matching rows, got {}",
+            matching
+        );
+
+        // Verify total selected rows
+        assert_eq!(result.len(), 800, "Expected 800 total rows");
     }
 }

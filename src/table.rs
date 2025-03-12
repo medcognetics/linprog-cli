@@ -260,7 +260,7 @@ impl Table {
                 .map(|(col, val)| format!("{}={}", col, val.clone().unwrap_or("null".to_string())))
                 .collect::<Vec<_>>()
                 .join(",");
-            let var = container.add(variable().min(0.0).max(1.0).name(name).initial(0.5));
+            let var = container.add(variable().min(0.0).max(1.0).name(name).initial(0.0));
             variables.insert(Bucket::from(combination), var);
         }
 

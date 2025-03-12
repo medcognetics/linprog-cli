@@ -24,8 +24,13 @@ struct Args {
     )]
     index_column: String,
 
-    #[arg(help = "Total number of cases to select", long = "total", short = 't')]
-    total: usize,
+    #[arg(
+        help = "Total number of cases to select (low, high)",
+        long = "total",
+        short = 't',
+        num_args = 2
+    )]
+    total: Vec<usize>,
 
     #[arg(
         short = 'f',
@@ -53,6 +58,9 @@ struct Args {
         help = "Output txt filepath to write the indices of the selected rows to"
     )]
     output: Option<PathBuf>,
+
+    #[arg(short = 'v', long = "verbose", help = "Print verbose output")]
+    verbose: bool,
 }
 
 fn parse_quoted_constraint<T: FromStr<Err = String>>(s: &str) -> Result<T, String> {
@@ -80,11 +88,14 @@ fn main() -> Result<(), Box<dyn Error>> {
         &args.index_column,
     )?;
 
-    let solver = Solver::new(
-        args.total,
+    let total = (args.total[0], args.total[1]);
+    let mut solver = Solver::new(
+        total,
         args.fractional_constraints,
         args.absolute_constraints,
     );
+    solver.verbose(args.verbose);
+
     let selected = solver.solve(&table)?;
     println!("{}", selected.to_string());
 
@@ -186,7 +197,7 @@ mod tests {
         let absolute = AbsoluteConstraint::from_str("body_part:CHEST = 2").unwrap();
 
         // Create and run solver
-        let solver = Solver::new(2, vec![fractional], vec![absolute]);
+        let solver = Solver::new((2, 2), vec![fractional], vec![absolute]);
         let result = solver.solve(&table).unwrap();
 
         // Verify total count

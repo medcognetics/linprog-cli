@@ -28,6 +28,11 @@ pub trait Constraint<T: PartialEq + PartialOrd> {
         self.columns().contains_key(column)
     }
 
+    fn get(&self, column: &str) -> Option<&str> {
+        self.columns().get(column).map(|s| s.as_str())
+    }
+
+    /// Check if any columns in a bucket are part of this constraint
     fn applies_to_bucket(&self, bucket: &Bucket) -> bool {
         bucket.iter().any(|(col, val)| {
             if let Some(val) = val {
@@ -40,6 +45,13 @@ pub trait Constraint<T: PartialEq + PartialOrd> {
                 self.columns().contains_key(col)
             }
         })
+    }
+
+    /// Check if all aspects of this constraint are satisfied by the bucket
+    fn satisfied_by_bucket(&self, bucket: &Bucket) -> bool {
+        self.columns()
+            .iter()
+            .all(|(col, val)| bucket.get(col) == Some(val))
     }
 }
 
@@ -696,6 +708,71 @@ mod tests {
                 abs_constraint.applies_to_bucket(&bucket),
                 expected,
                 "AbsoluteConstraint failed for bucket: {:?}",
+                bucket
+            );
+        }
+    }
+
+    #[test]
+    fn test_satisfied_by_bucket() {
+        let constraint = FractionalConstraint {
+            columns: HashMap::from([
+                ("col1".to_string(), "val1".to_string()),
+                ("col2".to_string(), "val2".to_string()),
+            ]),
+            lower_bound: Some(0.5),
+            upper_bound: Some(1.0),
+        };
+
+        // Test cases
+        let test_cases = vec![
+            // Empty bucket should not satisfy
+            (Bucket::default(), false),
+            // Full match with exact values
+            (
+                Bucket::from(vec![
+                    ("col1".to_string(), Some("val1".to_string())),
+                    ("col2".to_string(), Some("val2".to_string())),
+                ]),
+                true,
+            ),
+            // Partial match (missing col2) should not satisfy
+            (
+                Bucket::from(vec![("col1".to_string(), Some("val1".to_string()))]),
+                false,
+            ),
+            // Wrong value should not satisfy
+            (
+                Bucket::from(vec![
+                    ("col1".to_string(), Some("wrong".to_string())),
+                    ("col2".to_string(), Some("val2".to_string())),
+                ]),
+                false,
+            ),
+            // Null value should not satisfy
+            (
+                Bucket::from(vec![
+                    ("col1".to_string(), Some("val1".to_string())),
+                    ("col2".to_string(), None),
+                ]),
+                false,
+            ),
+            // Extra columns with correct required values should satisfy
+            (
+                Bucket::from(vec![
+                    ("col1".to_string(), Some("val1".to_string())),
+                    ("col2".to_string(), Some("val2".to_string())),
+                    ("col3".to_string(), Some("val3".to_string())),
+                ]),
+                true,
+            ),
+        ];
+
+        for (bucket, expected) in test_cases {
+            assert_eq!(
+                constraint.satisfied_by_bucket(&bucket),
+                expected,
+                "Failed for bucket: {:?}",
                 bucket
             );
         }

@@ -48,6 +48,16 @@ impl Bucket {
     pub fn iter(&self) -> impl Iterator<Item = (&String, &Option<String>)> {
         self.columns.iter().zip(self.values.iter())
     }
+
+    /// Get the value associated with a column
+    pub fn get(&self, column: &str) -> Option<&str> {
+        let idx = self.columns.iter().position(|c| c == column);
+        if let Some(idx) = idx {
+            self.values[idx].as_ref().map(|s| s.as_str())
+        } else {
+            None
+        }
+    }
 }
 
 impl Default for Bucket {
