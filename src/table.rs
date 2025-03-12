@@ -81,7 +81,7 @@ impl Row {
     }
 
     pub fn has_value(&self, key: &str) -> bool {
-        self.values.get(key).map_or(false, |value| value.is_some())
+        self.values.get(key).is_some_and(|value| value.is_some())
     }
 
     pub fn index(&self) -> &str {

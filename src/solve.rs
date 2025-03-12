@@ -110,7 +110,7 @@ impl<'a> Selection<'a> {
     }
 }
 
-impl<'a> Display for Selection<'a> {
+impl Display for Selection<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let mut s = String::new();
         s += &format!("Total: {} rows\n", self.len());
