@@ -1,11 +1,11 @@
 [package]
-name = "case-selector" # the name of the package
+name = "linprog-cli" # the name of the package
 version = "0.1.0"    # the current version, obeying semver
 authors = ["Scott Chase Waggener <chase.waggener@icloud.com>"]
 edition = "2021"
 
 [lib]
-name = "case_selector"
+name = "linprog_cli"
 path = "src/lib.rs"
 crate-type = ["lib", "cdylib"]
 
@@ -33,5 +33,5 @@ codegen-units = 1
 lto = "fat"
 
 [[bin]]
-name = "select-cases"
+name = "linprog"
 path = "src/main.rs"
