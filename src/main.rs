@@ -4,10 +4,10 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::str::FromStr;
 
-use case_selector::constraint::{AbsoluteConstraint, Constraint, FractionalConstraint};
-use case_selector::solve::{Selection, Solver};
-use case_selector::table::Table;
 use clap::Parser;
+use linprog_cli::constraint::{AbsoluteConstraint, Constraint, FractionalConstraint};
+use linprog_cli::solve::{Selection, Solver};
+use linprog_cli::table::Table;
 
 fn validate_null_cost(s: &str) -> Result<f64, String> {
     let value = s
@@ -189,7 +189,7 @@ fn main() -> Result<(), Box<dyn Error>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use case_selector::table::Row;
+    use linprog_cli::table::Row;
 
     #[test]
     fn test_parse_quoted_constraint() {
