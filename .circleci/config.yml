@@ -10,7 +10,7 @@ jobs:
                 name: Install dependencies
                 command: |
                     apt-get update
-                    apt-get install -y cmake
+                    apt-get install -y cmake llvm-dev libclang-dev clang
                     rustup component add rustfmt clippy
             - run:
                 name: Check formatting
