@@ -21,7 +21,7 @@ fn validate_null_cost(s: &str) -> Result<f64, String> {
 }
 
 #[derive(Parser, Debug)]
-#[command(author = "Scott Chase Waggener", version = env!("CARGO_PKG_VERSION"), about = "Select test cases from a Parquet file", long_about = None)]
+#[command(author = "Scott Chase Waggener", version = env!("CARGO_PKG_VERSION"), about = "Select rows from a Parquet file subject to constraints", long_about = None)]
 struct Args {
     #[arg(help = "Path to Parquet file containing case information")]
     source: PathBuf,
