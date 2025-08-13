@@ -7,10 +7,11 @@ jobs:
         steps:
             - checkout
             - run:
-                name: Install CMake
+                name: Install dependencies
                 command: |
                     apt-get update
                     apt-get install -y cmake
+                    rustup component add rustfmt clippy
             - run:
                 name: Check formatting
                 command: cargo fmt -- --check
@@ -29,10 +30,10 @@ jobs:
             - restore_cache:
                 key: project-cache
             - run:
-                name: Install CMake
+                name: Install dependencies
                 command: |
                     apt-get update
-                    apt-get install -y cmake
+                    apt-get install -y cmake llvm-dev libclang-dev clang
             - run:
                 name: Stable Build
                 command: cargo build
