@@ -383,6 +383,56 @@ impl Solver {
             .collect::<Vec<_>>()
     }
 
+    fn fractional_lower_bounds(
+        &self,
+        variables: &HashMap<Bucket, Variable>,
+        bucket_sizes: &HashMap<&Bucket, usize>,
+        constraints: &[FractionalConstraint],
+    ) -> Vec<GLPConstraint> {
+        constraints
+            .iter()
+            .filter_map(|constraint| {
+                constraint.lower_bound().map(|lower| {
+                    let expr = variables
+                        .iter()
+                        .map(|(bucket, var)| {
+                            let size = *bucket_sizes.get(bucket).unwrap() as f64;
+                            let indicator =
+                                if constraint.satisfied_by_bucket(bucket) { 1.0 } else { 0.0 };
+                            *var * size * (indicator - lower)
+                        })
+                        .sum::<Expression>();
+                    expr.geq(0.0)
+                })
+            })
+            .collect::<Vec<_>>()
+    }
+
+    fn fractional_upper_bounds(
+        &self,
+        variables: &HashMap<Bucket, Variable>,
+        bucket_sizes: &HashMap<&Bucket, usize>,
+        constraints: &[FractionalConstraint],
+    ) -> Vec<GLPConstraint> {
+        constraints
+            .iter()
+            .filter_map(|constraint| {
+                constraint.upper_bound().map(|upper| {
+                    let expr = variables
+                        .iter()
+                        .map(|(bucket, var)| {
+                            let size = *bucket_sizes.get(bucket).unwrap() as f64;
+                            let indicator =
+                                if constraint.satisfied_by_bucket(bucket) { 1.0 } else { 0.0 };
+                            *var * size * (indicator - upper)
+                        })
+                        .sum::<Expression>();
+                    expr.leq(0.0)
+                })
+            })
+            .collect::<Vec<_>>()
+    }
+
     /// Creates the objective function for minimization. This objective penalizes
     /// buckets with more null values. The penalty is proportional to the number
     /// of null values.
@@ -457,23 +507,25 @@ impl Solver {
             println!();
         }
 
-        // Convert fractional constraints to absolute constraints
-        let converted_constraints = self
-            .fractional_constraints
-            .iter()
-            .map(|c| c.to_absolute(self.total.1))
-            .collect::<Vec<_>>();
-        let all_constraints = converted_constraints
-            .into_iter()
-            .chain(self.absolute_constraints.iter().cloned())
-            .collect::<Vec<_>>();
-
         // Create expressions for the total constraint
         let total_constraints = self.total_constraint(&variables, &bucket_sizes);
 
         // Create expressions for each constraint
-        let lower_bounds = self.lower_bounds(&variables, &bucket_sizes, &all_constraints);
-        let upper_bounds = self.upper_bounds(&variables, &bucket_sizes, &all_constraints);
+        let mut lower_bounds =
+            self.lower_bounds(&variables, &bucket_sizes, &self.absolute_constraints);
+        lower_bounds.extend(self.fractional_lower_bounds(
+            &variables,
+            &bucket_sizes,
+            &self.fractional_constraints,
+        ));
+
+        let mut upper_bounds =
+            self.upper_bounds(&variables, &bucket_sizes, &self.absolute_constraints);
+        upper_bounds.extend(self.fractional_upper_bounds(
+            &variables,
+            &bucket_sizes,
+            &self.fractional_constraints,
+        ));
         if self.verbose {
             println!("Total constraints:");
             for constraint in &total_constraints {
@@ -640,6 +692,34 @@ mod tests {
             .filter(|row| row.get("category").unwrap() == "A")
             .count();
         assert_eq!(a_count, 1); // 50% of 2 is 1
+    }
+
+    #[test]
+    fn test_fractional_constraint_with_total_range() {
+        let mut rows = vec![
+            Row::new(
+                "1".to_string(),
+                vec![("category".to_string(), Some("A".to_string()))]
+                    .into_iter()
+                    .collect(),
+            ),
+            Row::new(
+                "2".to_string(),
+                vec![("category".to_string(), Some("B".to_string()))]
+                    .into_iter()
+                    .collect(),
+            ),
+        ];
+        let table = Table::new(&mut rows);
+        let constraint = FractionalConstraint::from_str("category:A >= 0.75").unwrap();
+        let solver = Solver::new((1, 2), vec![constraint], vec![]);
+        let result = solver.solve(&table).unwrap();
+
+        assert_eq!(result.len(), 1);
+        assert!(result
+            .rows()
+            .iter()
+            .all(|row| row.get("category") == Some("A")));
     }
 
     #[test]
