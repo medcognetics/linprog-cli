@@ -397,8 +397,11 @@ impl Solver {
                         .iter()
                         .map(|(bucket, var)| {
                             let size = *bucket_sizes.get(bucket).unwrap() as f64;
-                            let indicator =
-                                if constraint.satisfied_by_bucket(bucket) { 1.0 } else { 0.0 };
+                            let indicator = if constraint.satisfied_by_bucket(bucket) {
+                                1.0
+                            } else {
+                                0.0
+                            };
                             *var * size * (indicator - lower)
                         })
                         .sum::<Expression>();
@@ -422,8 +425,11 @@ impl Solver {
                         .iter()
                         .map(|(bucket, var)| {
                             let size = *bucket_sizes.get(bucket).unwrap() as f64;
-                            let indicator =
-                                if constraint.satisfied_by_bucket(bucket) { 1.0 } else { 0.0 };
+                            let indicator = if constraint.satisfied_by_bucket(bucket) {
+                                1.0
+                            } else {
+                                0.0
+                            };
                             *var * size * (indicator - upper)
                         })
                         .sum::<Expression>();
